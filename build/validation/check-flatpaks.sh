@@ -1,9 +1,9 @@
 #!/bin/bash
 # Validate config/desktop/system-flatpaks.list against Flathub (SDD §15, §54).
 #
-# Flatpaks are installed at first boot, not during the image build, so a wrong
-# id here cannot fail the build: ik-os-firstboot logs one failed app and carries
-# on, and the machine simply ships without that application. Since §54 routes
+# Flatpaks are installed by `ik-os install-default-flatpaks`, not during the
+# image build (ADR 0025), so a wrong id here cannot fail the build: the command
+# reports one app it could not install, and the machine goes without it. Since §54 routes
 # every GUI application to this file, that is most of the desktop — so the list
 # is checked here instead, against the same remote the image defines.
 #

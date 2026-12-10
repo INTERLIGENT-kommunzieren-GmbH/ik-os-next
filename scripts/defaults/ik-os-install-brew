@@ -1,0 +1,61 @@
+#!/bin/bash
+# SDD §16 — apply the company Brewfile. Run on request by
+# `ik-os install-default-brew`, never at boot (ADR 0025).
+#
+# Runs as the account that owns /home/linuxbrew/.linuxbrew: Homebrew refuses
+# root, and casks write into that account's $HOME. `ik-os` arranges that before
+# calling this.
+#
+# Idempotent: `brew bundle check` gates the run, and `brew bundle install` only
+# installs what is missing.
+set -euo pipefail
+
+BREW=/home/linuxbrew/.linuxbrew/bin/brew
+BREWFILE=/usr/share/ik-os/Brewfile
+
+log() { printf '[ik-os] %s\n' "$*"; }
+
+[[ $EUID -ne 0 ]] || { echo "Homebrew must not run as root" >&2; exit 1; }
+[[ -x "$BREW" ]] || { echo "Homebrew is not installed at ${BREW}" >&2; exit 1; }
+[[ -r "$BREWFILE" ]] || { echo "no company Brewfile at ${BREWFILE}" >&2; exit 1; }
+
+# NO_AUTO_UPDATE keeps the check local and instant.
+satisfied() { HOMEBREW_NO_AUTO_UPDATE=1 "$BREW" bundle check --file="$BREWFILE" >/dev/null 2>&1; }
+
+if satisfied; then
+    log "the company Brewfile is already satisfied"
+    exit 0
+fi
+
+# Homebrew refuses to load a cask from a third-party tap until that tap is
+# explicitly trusted, and `brew bundle` then reports success while installing
+# nothing from it (ADR 0009). Trust is per user (~/.homebrew/trust.json).
+#
+# Tap it here as well rather than relying on the Brewfile's own `tap` line:
+# within one `brew bundle` run a cask is evaluated BEFORE its tap is cloned, so
+# a tap-only cask is skipped as "requires macOS" -- on Linux, for a Linux cask
+# -- and bundle still exits 0.
+while IFS= read -r t; do
+    [[ -n "$t" ]] || continue
+    "$BREW" trust "$t" >/dev/null 2>&1 || log "could not trust tap ${t}: its casks will be skipped"
+    "$BREW" tap "$t" >/dev/null 2>&1   || log "could not tap ${t}: its casks will be skipped"
+done < <(sed -nE 's/^tap "([^"]+)".*/\1/p' "$BREWFILE")
+
+log "applying the company Brewfile"
+# Not fatal: one unavailable cask must not stop the rest. The check below is
+# what decides success.
+"$BREW" bundle install --file="$BREWFILE" || log "brew bundle reported an error"
+
+# `brew bundle install` exits 0 while silently skipping entries -- an untrusted
+# tap, or a cask evaluated before its tap was cloned. Ask separately.
+if satisfied; then
+    log "the company Brewfile is satisfied"
+    exit 0
+fi
+log "the company Brewfile is NOT satisfied:"
+# `|| true` is load-bearing under pipefail: this check is here because it
+# fails, and without it the script would die on this line instead of reporting.
+HOMEBREW_NO_AUTO_UPDATE=1 "$BREW" bundle check --verbose --file="$BREWFILE" 2>&1 \
+    | sed 's/^/  /' || true
+log "run the command again to retry"
+exit 1

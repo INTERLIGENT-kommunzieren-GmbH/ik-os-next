@@ -66,8 +66,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Validate system-flatpaks.list against Flathub
-        # Flatpaks install at first boot, so a wrong id cannot fail the build:
-        # the machine just ships without that application. SDD §54 routes every
+        # Flatpaks install on request (ADR 0025), so a wrong id cannot fail the
+        # build: the machine just goes without that application. SDD §54 routes every
         # GUI app through this list, so that is most of the desktop.
         run: REPO="$GITHUB_WORKSPACE" bash build/validation/check-flatpaks.sh
 

@@ -1,7 +1,9 @@
 # Flatpaks baked into the image at build time, instead of downloaded on first
 # boot. Every id here MUST also appear in system-flatpaks.list — that list stays
-# the single definition of the approved desktop, and ik-os-firstboot skips an app
-# it finds already installed, so a preinstalled app needs no special case there.
+# the single definition of the approved desktop, and `ik-os
+# install-default-flatpaks` skips an app it finds already installed, so a
+# preinstalled app needs no special case there. Since ADR 0025 these are the
+# only Flathub apps a new machine has until someone runs that command.
 #
 # Keep this list SHORT. The apps are not what costs anything (Bazaar is 22 MB,
 # Mission Center 34 MB); their runtime stack is ~2.4 GB, and it is only worth

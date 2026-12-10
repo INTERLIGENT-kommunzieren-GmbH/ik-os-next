@@ -392,14 +392,13 @@ cryptsetup close "$MAPPER" 2>/dev/null || true
 # applications that cannot be downloaded.
 if [[ "$NETWORK_COPIED" == yes ]]; then
     NETWORK_NOTE="The Wi-Fi settings were copied over, so the first boot can
-install applications straight away."
+finish setting up straight away."
 elif [[ "$WIFI_CONFIGURED" == wired ]]; then
     NETWORK_NOTE="This machine installed over a cable. Leave it plugged in for
-the first boot, or it will have no network to install applications with."
+the first boot, or it will have no network to finish setting up with."
 else
-    NETWORK_NOTE="No network was configured. The first boot will reach the
-desktop without applications -- connect to a network there and ik-os
-finishes setting itself up on its own, with no reboot needed."
+    NETWORK_NOTE="No network was configured. Connect to one on the desktop and
+ik-os finishes setting itself up on its own, with no reboot needed."
 fi
 
 whiptail --title "ik-os installed" --msgbox \
@@ -413,16 +412,19 @@ ${NETWORK_NOTE}
 
 On the first boot the system will then:
   * create your user account
-  * install the approved Flatpak applications
-  * set up Homebrew and the company Brewfile
+  * set up Flathub and Homebrew
   * verify Docker and CUPS
+
+Applications -- including the web browser -- and the company developer
+tools are installed only when you ask. Open a terminal and run:
+  ik-os install-default
 
 Press OK to restart.
 
 This machine is still running from the installation medium, so leave
 it in place until the screen goes blank -- then take it out while the
 machine restarts, or it will start the installer again instead of
-ik-os." 26 74
+ik-os." 29 74
 
 # Pulling the medium during the reboot is the instruction above, and it can
 # take the squashfs out from under the shutdown before it finishes. If that

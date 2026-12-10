@@ -27,6 +27,11 @@ to the specification in [`docs/SDD.md`](docs/SDD.md).
     ik-os rollback          # boot the previous deployment
     ik-os hardware          # detected hardware and firmware
     ik-os diagnostics       # full report; --bundle writes a support archive
+    ik-os install-default   # the approved Flatpaks and the company Brewfile
+
+A new machine has Flathub and Homebrew set up but not the default applications:
+there is no web browser until `ik-os install-default` (or
+`install-default-flatpaks` / `install-default-brew` alone) has run (ADR 0025).
 
 `apt upgrade` is not how this system is updated. The host is immutable: OS
 changes are made by publishing a new image. Install GUI applications with
@@ -81,9 +86,9 @@ Nothing has been installed from this image yet, so no machine carries an older
 copy of any of them. The one case that can produce two launcher entries is a
 Bluefin machine migrated in place: the migration leaves `/var` alone, which is
 what preserves `/home`, so a Flatpak already in `/var/lib/flatpak` survives it.
-First boot will not reinstall Teams or DevPod — both ids are out of
-`config/desktop/system-flatpaks.list` — but it will not remove a leftover
-either:
+`ik-os install-default-flatpaks` will not reinstall Teams or DevPod — both ids
+are out of `config/desktop/system-flatpaks.list` — but it will not remove a
+leftover either:
 
     flatpak uninstall --system com.github.IsmaelMartinez.teams_for_linux
 

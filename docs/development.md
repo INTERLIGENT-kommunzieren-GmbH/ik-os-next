@@ -156,7 +156,7 @@ A cask that exists only in a third-party tap is therefore resolved against
 homebrew/cask on the first run, discarded with `Skipping cask <name> (requires
 macOS)` — on Linux, for a Linux cask — and `brew bundle` still prints
 `complete!` and exits 0. It works from the second run onwards, once the tap is
-already on disk, which makes it look intermittent. `ik-os-homebrew` runs
+already on disk, which makes it look intermittent. `ik-os-install-brew` runs
 `brew tap` explicitly before bundling, and `brew bundle check` afterwards,
 because the install exit code does not mean the Brewfile was satisfied.
 
@@ -167,10 +167,11 @@ everything else, and still exits 0. Trust is per-user, so it has to run as the
 user rather than root. `just check-brewfile` cannot detect this — the Brewfile
 entries are correct; the failure is a runtime policy decision.
 
-**A Brewfile is Ruby, and Homebrew only runs at first boot.** Both facts matter:
-the first lets `config/desktop/Brewfile` gate `framework-tool` on DMI vendor; the
-second means a wrong entry is not caught by the image build, it fails on every
-laptop. `just check-brewfile` resolves every entry against homebrew/core and the
+**A Brewfile is Ruby, and it is only applied on the machine.** Both facts
+matter: the first lets `config/desktop/Brewfile` gate `framework-tool` on DMI
+vendor; the second means a wrong entry is not caught by the image build, it
+fails on every laptop where someone runs `ik-os install-default-brew`
+(ADR 0025). `just check-brewfile` resolves every entry against homebrew/core and the
 declared taps, and distinguishes formulae from casks — `brew "x"` for something
 the tap ships as a cask silently installs nothing. Bluefin has this exact bug
 today: its Framework hook asks for `framework_tool`, but the cask is
@@ -179,13 +180,13 @@ today: its Framework hook asks for `framework_tool`, but the cask is
 **A Flatpak id that does not exist on Flathub also fails silently, and takes
 most of the desktop with it.** SDD §54 routes every GUI application to
 `system-flatpaks.list`, so that file — not the package lists — is where the
-desktop is defined. None of it is installed during the image build:
-`ik-os-firstboot` installs it on the machine, logs one failure per app, and
-carries on. A typo therefore produces a working image that simply has no PDF
-viewer. `just check-flatpaks` resolves every id against the Flathub API, rejects
+desktop is defined. None of it is installed during the image build, and since
+ADR 0025 none of it at boot either: `ik-os install-default-flatpaks` installs it
+when someone asks, and reports each app it could not install. A typo therefore
+produces a working image that simply has no PDF viewer. `just check-flatpaks` resolves every id against the Flathub API, rejects
 an app marked end-of-life (it installs, launches, and never updates again) or one
 with no x86_64 build, and prints the runtime footprint — each distinct runtime is
-a separate ~1 GB download at first boot, so one straggler app pinned to an old
+a separate ~1 GB download, so one straggler app pinned to an old
 GNOME branch costs more than a dozen apps sharing the current one.
 
 **`/var` in the image is applied once, at install, and never again.** That is
@@ -239,8 +240,8 @@ appearing, with a `.path` unit on `/etc/passwd`, as
 **`/var` survives a bootc update, so a first-boot stamp never expires.** `/var`
 is wiped and re-created at *install*, not at every deployment. An empty
 `.done` file therefore means "this machine once did this", which is the wrong
-question: an image that adds a Flatpak to `system-flatpaks.list` or ships a new
-VPN template needs those steps to run again. Steps declare a scope (`once` or
+question: an image that ships a new VPN template or enrolment change needs
+those steps to run again. Steps declare a scope (`once` or
 `image`) and image-scoped stamps record the image id they were satisfied on. See
 ADR 0010.
 
@@ -297,7 +298,8 @@ log what was missing. With `pipefail` that non-zero status ended the script on
 that line, so the two statements after it — recording which Brewfile failed and
 publishing `state=failed` — never ran, and the progress window sat at "Checking
 developer tools" forever. A pipeline whose command is *supposed* to fail needs an
-explicit `|| true`.
+explicit `|| true`. (That code now lives in `ik-os-install-brew`, ADR 0025, and
+keeps the `|| true`.)
 
 **Diagnostics probes fail on healthy machines.** No Secure Boot, no VPN yet, no
 printer, no systemd in a container — all normal. Under the script's `set -e` the
@@ -491,7 +493,10 @@ once.
 ### First boot needs a network, so the installer asks for one
 
 A laptop's first boot has no network unless someone gave it Wi-Fi, and first
-boot is when every application is downloaded. That used to be punished rather
+boot was when every application was downloaded. (Since ADR 0025 it no longer
+is: the approved list waits for `ik-os install-default-flatpaks`, and first boot
+only adds Flathub and its catalogue. The network handling below still covers
+that step, enrolment and Lansweeper.) That used to be punished rather
 than handled: `network-online.target` timed out, the Flatpak step made three
 passes over all 55 applications with each install failing on DNS and 30s
 sleeps between passes, `TimeoutStartSec=15min` eventually killed the unit, and
@@ -737,7 +742,7 @@ this image yet, so no machine is holding the Flatpak that the packaged client
 replaces. A Bluefin machine migrated with `ik-os-migrate` is the exception: it
 runs `bootc install to-existing-root`, which leaves `/var` alone — that is what
 preserves `/home` — so anything already in `/var/lib/flatpak` comes through the
-migration. First boot will not reinstall Teams, because the id is out of
+migration. `ik-os install-default-flatpaks` will not reinstall Teams, because the id is out of
 `system-flatpaks.list`, but it will not remove a surviving copy either, and two
 Teams in the launcher is the visible symptom:
 

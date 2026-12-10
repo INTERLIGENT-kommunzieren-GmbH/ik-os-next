@@ -120,7 +120,8 @@ check_key "$SHELL_SCHEMA" favorite-apps
 # and an association pointing at a missing .desktop just opens nothing. A typo
 # would therefore ship as "the dock lost an icon" and never be traced back here.
 #
-# Flatpak applications are NOT installed at build time — first boot does that —
+# Flatpak applications are NOT installed at build time — `ik-os
+# install-default-flatpaks` does that, on request (ADR 0025) —
 # so their ids are checked against the approved Flatpak list instead. A Flatpak
 # exports its app id as <app-id>.desktop, which is what makes this comparable.
 FAVOURITES=/etc/dconf/db/ik-os.d/40-favorites
@@ -198,7 +199,8 @@ install -Dm0644 "${CTX}/config/desktop/99-powercap.rules" \
 # The trade-off is that this is the app's private state file: if a future release
 # renames the key, the seed quietly stops working and a user sees the dialog once.
 # It cannot be validated at build time either, because the schema that defines
-# the key ships inside the Flatpak, which is not installed until first boot.
+# the key ships inside the Flatpak, which is copied into /var by the
+# Containerfile after this script has run (ADR 0014).
 MC_KEYFILE=/etc/skel/.var/app/io.missioncenter.MissionCenter/config/glib-2.0/settings/keyfile
 install -d "$(dirname "$MC_KEYFILE")"
 cat > "$MC_KEYFILE" <<'KEYFILE'

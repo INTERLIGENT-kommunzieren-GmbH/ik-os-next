@@ -161,10 +161,23 @@ cmd_diagnostics() {
         echo
         bold "Flatpak"
         kv "Version" "$(flatpak --version 2>/dev/null)"
+        # ADR 0025: the list installs only on request, so "not installed" is
+        # usually "never asked for", not a failure.
+        _fl_want=0; _fl_have=0
+        while IFS= read -r _ref; do
+            _fl_want=$((_fl_want + 1))
+            flatpak info --system "$_ref" >/dev/null 2>&1 && _fl_have=$((_fl_have + 1))
+        done < <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' /usr/share/ik-os/system-flatpaks.list 2>/dev/null | grep -v '^$')
+        kv "Approved apps" "${_fl_have} of ${_fl_want} installed$( (( _fl_have < _fl_want )) && echo ' — ik-os install-default-flatpaks')"
         flatpak list --app --columns=application 2>/dev/null | sed 's/^/    /' | head -30
         echo
         bold "Homebrew"
         kv "Version" "$(sudo -u "${SUDO_USER:-${USER:-$(id -un)}}" /home/linuxbrew/.linuxbrew/bin/brew --version 2>/dev/null | head -1)"
+        if [[ -x "$BREW" ]]; then
+            kv "Company Brewfile" "$(as_brew_owner env HOMEBREW_NO_AUTO_UPDATE=1 "$BREW" bundle check \
+                --file=/usr/share/ik-os/Brewfile >/dev/null 2>&1 \
+                && echo satisfied || echo 'not satisfied — ik-os install-default-brew')"
+        fi
         echo
         # ADR 0024 — per-machine state IT cannot otherwise see.
         bold "Package overlay"
@@ -630,6 +643,75 @@ cmd_selftest() {
     return "$rc"
 }
 
+# --- default applications (ADR 0025) ---------------------------------------
+# The approved Flatpaks and the company Brewfile are installed only when asked.
+# The work is in /usr/libexec/ik-os; these decide who runs it.
+BREW=/home/linuxbrew/.linuxbrew/bin/brew
+
+# The account Homebrew belongs to: ik-os-homebrew installs it as the first user,
+# and brew refuses to run as anybody but the owner of its prefix.
+brew_owner() { stat -c %U /home/linuxbrew/.linuxbrew 2>/dev/null; }
+
+# Run as that owner: directly when we are them, otherwise through sudo -H so
+# casks see the owner's $HOME. -n: from root it needs no password, and from
+# anyone else it must fail rather than stop to ask for one.
+as_brew_owner() {
+    local owner; owner=$(brew_owner)
+    if [[ "$(id -un)" == "$owner" ]]; then
+        "$@"
+    else
+        sudo -n -H -u "$owner" "$@"
+    fi
+}
+
+cmd_install_default_flatpaks() {
+    need_root install-default-flatpaks "$@"
+    bold "Installing the approved Flatpak applications"
+    /usr/libexec/ik-os/ik-os-install-flatpaks
+}
+
+cmd_install_default_brew() {
+    if [[ ! -x "$BREW" ]]; then
+        # Normally installed when the first account is created. Start it rather
+        # than fail: the unit is idempotent and knows which account to use.
+        echo "Homebrew is not installed yet; installing it first."
+        if [[ $EUID -eq 0 ]]; then
+            systemctl start ik-os-homebrew.service || true
+        else
+            sudo systemctl start ik-os-homebrew.service || true
+        fi
+        [[ -x "$BREW" ]] || {
+            echo "Homebrew could not be installed — journalctl -u ik-os-homebrew -b" >&2
+            return 1
+        }
+    fi
+    local owner
+    owner=$(brew_owner)
+    if [[ $EUID -ne 0 && "$(id -un)" != "$owner" ]]; then
+        echo "Homebrew on this machine belongs to ${owner}; run this as ${owner}." >&2
+        return 1
+    fi
+    bold "Installing the company Brewfile for ${owner}"
+    as_brew_owner /usr/libexec/ik-os/ik-os-install-brew
+}
+
+cmd_install_default() {
+    # Root for the system Flatpaks; the Brewfile then drops to the owner.
+    need_root install-default "$@"
+    local rc=0
+    cmd_install_default_flatpaks || rc=1
+    echo
+    cmd_install_default_brew || rc=1
+    echo
+    if (( rc )); then
+        echo "Some defaults did not install. Run the command again to retry;"
+        echo "'ik-os diagnostics' shows what is missing."
+    else
+        echo "All default applications and developer tools are installed."
+    fi
+    return "$rc"
+}
+
 usage() {
     cat <<'EOF'
 ik-os — Interligent developer workstation
@@ -651,6 +733,11 @@ ik-os — Interligent developer workstation
   ik-os pkg [list|search|show|status|install|remove|reset|rebuild] [package...]
                                 Debian packages in a persistent overlay on
                                 /usr, reinstalled on every new image (ADR 0024)
+  ik-os install-default-flatpaks
+                                Install the approved Flatpak applications
+  ik-os install-default-brew    Install the company Brewfile (developer tools)
+  ik-os install-default         Both of the above. Neither runs on its own:
+                                a new machine has them only once asked (ADR 0025)
 
 Updates are image-based. `apt upgrade` against the host is not supported;
 plain apt and dpkg are refused. Use `ik-os pkg` for packages.
@@ -668,6 +755,9 @@ case "${1:-}" in
     enroll-mok)  shift; cmd_enroll_mok "$@" ;;
     ssh)         shift; cmd_ssh "$@" ;;
     pkg)         shift; cmd_pkg "$@" ;;
+    install-default-flatpaks) shift; cmd_install_default_flatpaks "$@" ;;
+    install-default-brew)     shift; cmd_install_default_brew "$@" ;;
+    install-default)          shift; cmd_install_default "$@" ;;
     -h|--help|help|"") usage ;;
     *) echo "unknown command: $1" >&2; usage >&2; exit 2 ;;
 esac

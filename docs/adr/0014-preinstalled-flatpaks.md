@@ -3,6 +3,8 @@
 **Status:** accepted
 **SDD:** §15, §37, §54; Rules 4, 15
 **Supersedes nothing.** Narrows one invariant asserted by `verify-image.sh`.
+**Amended by:** ADR 0025 — nothing else from Flathub installs at first boot,
+so these two are a new machine's only Flatpaks until someone asks for more.
 
 ## Context
 

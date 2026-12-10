@@ -23,6 +23,10 @@ install -Dm0755 "${CTX}/scripts/firstboot/ik-os-lansweeper-report" /usr/libexec/
 install -Dm0755 "${CTX}/config/network/60-ik-os-firstboot" \
     /usr/lib/NetworkManager/dispatcher.d/60-ik-os-firstboot
 install -Dm0755 "${CTX}/scripts/firstboot/ik-os-homebrew"    /usr/libexec/ik-os/ik-os-homebrew
+# ADR 0025 — the approved Flatpaks and the company Brewfile, on request only.
+# `ik-os install-default*` calls these; nothing at boot does.
+install -Dm0755 "${CTX}/scripts/defaults/ik-os-install-flatpaks" /usr/libexec/ik-os/ik-os-install-flatpaks
+install -Dm0755 "${CTX}/scripts/defaults/ik-os-install-brew"     /usr/libexec/ik-os/ik-os-install-brew
 install -Dm0755 "${CTX}/scripts/firstboot/ik-os-hostname"    /usr/libexec/ik-os/ik-os-hostname
 install -Dm0755 "${CTX}/scripts/firstboot/ik-os-notify"      /usr/libexec/ik-os/ik-os-notify
 # Runs in the user's graphical session, not at boot -- see systemd/user/.

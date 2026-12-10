@@ -8,8 +8,8 @@ gnome-shell
 # without a notification the machine silently downloads for several minutes and
 # looks broken. Used by ik-os-homebrew and ik-os-user-groups.
 libnotify-bin
-# The progress window ik-os-provisioning-monitor draws while Homebrew and the
-# company Brewfile install after first login. zenity's stdin protocol means no
+# The progress window ik-os-provisioning-monitor draws while Homebrew installs
+# after first login. zenity's stdin protocol means no
 # GTK code of ours; measured against the image's dpkg database this and
 # zenity-common are the only two packages it adds.
 zenity

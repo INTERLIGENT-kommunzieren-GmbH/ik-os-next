@@ -2,9 +2,9 @@
 # the OS image (SDD §54). Developers may add personal packages on top; this
 # file only defines the company baseline.
 #
-# Every entry here is downloaded and installed on every laptop on first boot
-# (scripts/firstboot/ik-os-homebrew), so keep it to things the whole company
-# wants. `build/validation/check-brewfile.sh` verifies each line resolves.
+# Every entry here is installed on every laptop where someone runs
+# `ik-os install-default-brew` (scripts/defaults/ik-os-install-brew, ADR 0025),
+# so keep it to things the whole company wants. `build/validation/check-brewfile.sh` verifies each line resolves.
 
 # --- Third-party taps ------------------------------------------------------
 # Declared up front rather than next to each entry: ik-os-homebrew taps and

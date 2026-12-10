@@ -2,6 +2,8 @@
 
 **Status:** accepted
 **SDD:** §16, §37; Rules 11, 15
+**Amended by:** ADR 0025 — `ik-os-homebrew` now installs Homebrew only; the
+Brewfile is applied by `ik-os install-default-brew`, which shows no window.
 
 ## Context
 

@@ -2,6 +2,8 @@
 
 **Status:** accepted
 **SDD:** §37, §38; Rules 1, 13
+**Amended by:** ADR 0025 — the `flatpak` step now adds Flathub and its
+catalogue only; the approved list installs on `ik-os install-default-flatpaks`.
 
 ## Context
 

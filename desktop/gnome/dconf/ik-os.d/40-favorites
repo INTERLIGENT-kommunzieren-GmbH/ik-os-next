@@ -17,9 +17,10 @@
 # Text Editor and nothing else. The two live entries are kept below; the dead
 # ones are dropped, which changes nothing a user can see.
 #
-# Firefox and Bazaar are Flatpaks and therefore only appear after first boot
-# installs them. Until then GNOME ignores them exactly as it ignored the entries
-# above — the dash fills in rather than breaking. 50-desktop.sh checks every id
+# Bazaar ships in the image (ADR 0014). Firefox is a Flatpak that only appears
+# once `ik-os install-default-flatpaks` has run (ADR 0025). Until then GNOME
+# ignores it exactly as it ignored the entries above — the dash fills in rather
+# than breaking. 50-desktop.sh checks every id
 # here against the image or config/desktop/system-flatpaks.list, so a typo fails
 # the build instead of silently vanishing from the dock.
 

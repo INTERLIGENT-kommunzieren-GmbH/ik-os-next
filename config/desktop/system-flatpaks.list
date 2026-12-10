@@ -1,5 +1,6 @@
-# SDD §15 — the approved Flatpak application list, installed system-wide at
-# first boot by ik-os-firstboot.service.
+# SDD §15 — the approved Flatpak application list, installed system-wide by
+# `ik-os install-default-flatpaks` when someone runs it. Nothing installs it at
+# boot (ADR 0025).
 #
 # SDD §54 routes every GUI application here. That makes this file, not the
 # package lists, the place where the desktop is defined: the OS image stays a
@@ -7,8 +8,8 @@
 # everything a user actually opens is a sandboxed, independently updated app.
 #
 # Every id must exist on Flathub — it is the only remote the image defines
-# (build/scripts/75-flatpak.sh). A typo installs nothing and is only visible in
-# the first-boot journal, so build/validation/check-flatpaks.sh resolves each
+# (build/scripts/75-flatpak.sh). A typo installs nothing and only shows up when
+# someone runs the command, so build/validation/check-flatpaks.sh resolves each
 # line against the Flathub API at validation time.
 
 # The graphical app store, replacing gnome-software.

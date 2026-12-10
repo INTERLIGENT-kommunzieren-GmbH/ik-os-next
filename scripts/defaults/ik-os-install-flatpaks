@@ -1,0 +1,79 @@
+#!/bin/bash
+# SDD §15 — install the approved Flatpak list, system-wide. Run on request by
+# `ik-os install-default-flatpaks`, never at boot (ADR 0025).
+#
+# Idempotent: an app that is already installed is skipped, so running it again
+# after a release that adds an app installs just that app.
+set -euo pipefail
+
+LIST=/usr/share/ik-os/system-flatpaks.list
+REPOFILE=/usr/lib/ik-os/flatpak/flathub.flatpakrepo
+
+log() { printf '[ik-os] %s\n' "$*"; }
+
+[[ $EUID -eq 0 ]] || { echo "system Flatpaks need root: sudo ik-os install-default-flatpaks" >&2; exit 1; }
+[[ -r "$LIST" ]] || { echo "no approved Flatpak list at ${LIST}" >&2; exit 1; }
+
+# First boot adds the remote too, but this must work on a machine whose first
+# boot never got a network.
+flatpak remote-add --if-not-exists --system flathub "$REPOFILE"
+
+# Appstream metadata is what an app store searches. Installing apps does not
+# fetch it, so without this Bazaar and `flatpak search` show an empty catalogue
+# on a machine whose Flatpaks all installed correctly.
+log "downloading the Flathub catalogue"
+flatpak update --appstream --system >/dev/null 2>&1 \
+    || log "appstream metadata not fetched — the app store will look empty"
+
+mapfile -t want < <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' "$LIST" | grep -v '^$')
+(( ${#want[@]} )) || { log "the approved list is empty"; exit 0; }
+
+installed() { flatpak info --system "$1" >/dev/null 2>&1; }
+
+missing_refs() {
+    local ref
+    for ref in "${want[@]}"; do
+        installed "$ref" || printf '%s\n' "$ref"
+    done
+}
+
+mapfile -t todo < <(missing_refs)
+if (( ${#todo[@]} == 0 )); then
+    log "all ${#want[@]} approved Flatpaks are already installed"
+    exit 0
+fi
+log "${#todo[@]} of ${#want[@]} approved Flatpaks to install"
+
+# Flathub is reliably reachable only some time after a link comes up, and one
+# failed download must not end the run: three passes over whatever is still
+# missing, with a pause between them.
+attempt=0
+for attempt in 1 2 3; do
+    n=0
+    for ref in "${todo[@]}"; do
+        n=$((n + 1))
+        installed "$ref" && continue
+        log "(${n}/${#todo[@]}) ${ref}"
+        flatpak install --system --noninteractive --or-update flathub "$ref" \
+            || log "${ref}: install failed"
+    done
+    mapfile -t todo < <(missing_refs)
+    (( ${#todo[@]} )) || break
+    if (( attempt < 3 )); then
+        log "${#todo[@]} still missing — retrying in 30s"
+        sleep 30
+    fi
+done
+
+# Report the truth rather than a success that installed nothing: the bug this
+# logic replaced (in first boot) swallowed every failure and called it done.
+if (( ${#todo[@]} )); then
+    log "NOT installed: ${todo[*]}"
+    log "run the command again to retry"
+    exit 1
+fi
+if ! compgen -G '/var/lib/flatpak/appstream/flathub/*/*' >/dev/null; then
+    log "every app installed, but there is no appstream metadata: the app store would show nothing"
+    exit 1
+fi
+log "all ${#want[@]} approved Flatpaks installed"

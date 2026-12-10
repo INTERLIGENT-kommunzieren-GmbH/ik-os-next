@@ -58,8 +58,8 @@ image_id() {
 SHOW_SPLASH=no
 SPLASH_BANNER="Setting up this machine — do not turn off your computer"
 SPLASH_DETAIL=""
-# The label of the step currently running, so the long steps can add their own
-# detail under it ("Installing applications (4 of 6): org.gnome.TextEditor").
+# The label of the step currently running, so a step can add its own detail
+# under it ("Preparing the app store (5 of 7): downloading the catalogue").
 SPLASH_STEP=""
 
 splash_up() { [[ "$SHOW_SPLASH" == yes ]] && plymouth --ping >/dev/null 2>&1; }
@@ -107,7 +107,7 @@ STEPS=(
     "image:enrollment:/usr/libexec/ik-os/ik-os-enroll:Enrolling this device"
     "image:vpn:setup_vpn:Configuring the company VPN"
     "image:lansweeper:/usr/libexec/ik-os/ik-os-lansweeper:Registering this device for asset inventory"
-    "image:flatpak:setup_flatpak:Installing applications"
+    "image:flatpak:setup_flatpak:Preparing the app store"
     "image:verify-docker:verify_docker:Checking Docker"
     "image:verify-cups:verify_cups:Checking printing"
 )
@@ -115,6 +115,9 @@ STEPS=(
 # (ik-os-homebrew.service) are owned by units triggered by an account appearing,
 # not by boot ordering — neither can run before gnome-initial-setup has created
 # a user, and this service runs long before that.
+#
+# The approved Flatpaks and the company Brewfile are not installed by any of
+# this: `ik-os install-default` does that when someone asks (ADR 0025).
 
 # Stamps are self-describing so nothing else has to re-parse STEPS to interpret
 # them: "once" never expires, an image id expires when the booted image changes.
@@ -207,77 +210,26 @@ run_step() {
 }
 
 setup_flatpak() {
-    # SDD §15 — Flathub as the default source, plus the approved app list.
+    # SDD §15 — Flathub as the default source. The approved app list is NOT
+    # installed here: that is `ik-os install-default-flatpaks`, on request
+    # (ADR 0025). What first boot still owes the user is a working app store.
     flatpak remote-add --if-not-exists --system \
         flathub /usr/lib/ik-os/flatpak/flathub.flatpakrepo
-    local list=/usr/share/ik-os/system-flatpaks.list
-    [[ -r "$list" ]] || return 0
 
-    # Appstream metadata is what an app store searches. Installing apps does not
-    # fetch it, so without this Bazaar and `flatpak search` show an empty
-    # catalogue on a machine whose Flatpaks all installed correctly — which
-    # looks exactly like a broken network. ~100MB, a few seconds.
-    splash_detail "${SPLASH_STEP:-Installing applications}: downloading the catalogue"
-    flatpak update --appstream --system >/dev/null 2>&1 \
-        || log "appstream metadata not fetched — the app store will look empty"
+    # Appstream metadata is what an app store searches. Without it Bazaar shows
+    # an empty catalogue, which looks exactly like a broken network. ~100MB, a
+    # few seconds.
+    splash_detail "${SPLASH_STEP:-Preparing the app store}: downloading the catalogue"
+    flatpak update --appstream --system >/dev/null 2>&1 || true
 
-    local -a want=()
-    mapfile -t want < <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' "$list" | grep -v '^$')
-    (( ${#want[@]} )) || return 0
-
-    # First boot races the network: network-online.target is reached as soon as
-    # an address is configured, which is well before Flathub is reliably
-    # reachable on a slow link. One attempt per boot would mean an empty app
-    # store until someone noticed.
-    local attempt ref
-    for attempt in 1 2 3; do
-        for ref in "${want[@]}"; do
-            flatpak info --system "$ref" >/dev/null 2>&1 && continue
-            log "installing ${ref} (attempt ${attempt})"
-            # This is the step that takes minutes. Without a line per app the
-            # splash sits on "Installing applications" long enough to read as a
-            # hang -- which is the whole reason for naming what is happening.
-            splash_detail "${SPLASH_STEP:-Installing applications}: ${ref}"
-            flatpak install --system --noninteractive --or-update flathub "$ref" \
-                || log "${ref}: install failed"
-        done
-        flatpak_missing "${want[@]}" || break
-        if (( attempt < 3 )); then
-            log "retrying in 30s"
-            splash_detail "${SPLASH_STEP:-Installing applications}: waiting for the network"
-            sleep 30
-        fi
-    done
-
-    # The bug this replaces: every failure above was swallowed by "|| log", the
-    # loop returned 0, and the step stamped itself done — so a first boot with a
-    # flaky network left the machine with no Flatpaks, permanently, because the
-    # step was then skipped on every later boot. Report the truth instead.
-    local -a missing=()
-    for ref in "${want[@]}"; do
-        flatpak info --system "$ref" >/dev/null 2>&1 || missing+=( "$ref" )
-    done
-    if (( ${#missing[@]} )); then
-        log "NOT installed: ${missing[*]}"
-        log "the step stays unfinished and retries on the next boot"
-        return 1
-    fi
-    # An empty catalogue is a user-visible failure even when every app installed,
-    # so it counts as unfinished too.
+    # An empty catalogue is a user-visible failure, so it leaves the step
+    # unfinished and it retries -- on the next boot, or when a network appears.
     if ! compgen -G '/var/lib/flatpak/appstream/flathub/*/*' >/dev/null; then
         log "no appstream metadata: the app store would show nothing"
         log "the step stays unfinished and retries on the next boot"
         return 1
     fi
-    log "all ${#want[@]} system Flatpaks installed, appstream metadata present"
-}
-
-flatpak_missing() {
-    local ref
-    for ref in "$@"; do
-        flatpak info --system "$ref" >/dev/null 2>&1 || return 0
-    done
-    return 1
+    log "Flathub configured, catalogue present"
 }
 
 setup_snakeoil() {

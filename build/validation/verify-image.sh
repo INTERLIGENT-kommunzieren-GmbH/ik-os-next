@@ -266,15 +266,28 @@ check "diagnostics report account setup"     bash -c "ik-os diagnostics 2>/dev/n
 check "booted test suites shipped"           test -x /usr/share/ik-os/tests/provisioning/test-provisioning.sh
 check "the suites can find their lib"        test -f /usr/share/ik-os/tests/lib.sh
 check "ik-os selftest is wired up"           bash -c "ik-os --help | grep -q selftest"
-# A first boot that swallows Flatpak install failures stamps itself done and
-# never retries, leaving an empty app store forever. The step must be able to
-# report failure.
-check "firstboot reports Flatpak failures" \
-    bash -c 'grep -q "the step stays unfinished" /usr/libexec/ik-os/ik-os-firstboot'
+# ADR 0025 — first boot configures Flathub and its catalogue but installs no
+# applications; the approved list waits for `ik-os install-default-flatpaks`.
+check "firstboot installs no Flatpak apps" \
+    bash -c '! grep -q "flatpak install" /usr/libexec/ik-os/ik-os-firstboot'
 # Installing apps does not fetch appstream, and without it every app store on
-# the machine shows an empty catalogue while `flatpak list` looks perfect.
+# the machine shows an empty catalogue while `flatpak list` looks perfect. An
+# empty catalogue must leave the step unfinished, not stamp it done.
 check "firstboot fetches appstream data" \
     bash -c 'grep -q "update --appstream" /usr/libexec/ik-os/ik-os-firstboot'
+check "firstboot reports a missing catalogue" \
+    bash -c 'grep -q "the step stays unfinished" /usr/libexec/ik-os/ik-os-firstboot'
+check "the Flatpak installer is shipped"     test -x /usr/libexec/ik-os/ik-os-install-flatpaks
+# A run that swallows install failures reports success having installed
+# nothing. The helper must say what is missing and exit non-zero.
+check "the Flatpak installer reports failures" \
+    bash -c 'grep -q "NOT installed" /usr/libexec/ik-os/ik-os-install-flatpaks'
+check "the Flatpak installer fetches appstream" \
+    bash -c 'grep -q "update --appstream" /usr/libexec/ik-os/ik-os-install-flatpaks'
+for c in install-default-flatpaks install-default-brew install-default; do
+    check "ik-os ${c} is wired up" \
+        bash -c "ik-os --help | grep -qE 'ik-os ${c}( |\$)'"
+done
 # Every step declares a scope. "once" is machine-local state; "image" re-runs
 # when the booted image changes. A step with no scope, or a typo'd one, would be
 # silently treated as pending on every boot -- which is the setup screen the user
@@ -714,17 +727,27 @@ check "the ublue-os cask tap is declared"    grep -q '^tap "ublue-os/tap"' /usr/
 # ik-os-firstboot meant `brew` was simply absent after a first boot, so it is
 # triggered by the account appearing instead.
 check "homebrew helper installed"            test -x /usr/libexec/ik-os/ik-os-homebrew
+# ADR 0025 — ik-os-homebrew installs Homebrew itself and nothing else. The
+# Brewfile is applied by `ik-os install-default-brew`, through this helper.
+check "homebrew service applies no Brewfile" \
+    bash -c '! grep -q "bundle install" /usr/libexec/ik-os/ik-os-homebrew'
+check "the Brewfile installer is shipped"    test -x /usr/libexec/ik-os/ik-os-install-brew
 # A third-party tap's casks are refused until the tap is trusted, and
 # `brew bundle` reports success anyway — so the absence of this is invisible
 # until someone looks for the app.
-check "homebrew trusts its declared taps" \
-    bash -c 'grep -q "brew.*trust\|\"\$BREW\" trust" /usr/libexec/ik-os/ik-os-homebrew'
+check "the Brewfile installer trusts taps" \
+    bash -c 'grep -q "\"\$BREW\" trust" /usr/libexec/ik-os/ik-os-install-brew'
 # Within one `brew bundle` run the cask is evaluated before the tap is cloned,
 # so a tap-only cask is skipped as "requires macOS" and bundle still exits 0.
-check "homebrew taps before bundling" \
-    bash -c 'grep -q "\"\$BREW\" tap" /usr/libexec/ik-os/ik-os-homebrew'
+check "the Brewfile installer taps first" \
+    bash -c 'grep -q "\"\$BREW\" tap" /usr/libexec/ik-os/ik-os-install-brew'
 # ...and bundle install's exit code does not mean the Brewfile is satisfied.
-check "homebrew verifies the bundle"         bash -c 'grep -q "bundle check" /usr/libexec/ik-os/ik-os-homebrew'
+check "the Brewfile installer verifies" \
+    bash -c 'grep -q "bundle check" /usr/libexec/ik-os/ik-os-install-brew'
+# `set -euo pipefail` plus a pipeline whose command is EXPECTED to fail would
+# kill the script before it reported what is missing.
+check "the failing bundle check cannot abort" \
+    bash -c "grep -qF \"| sed 's/^/  /' || true\" /usr/libexec/ik-os/ik-os-install-brew"
 # The boot splash covers provisioning that runs before login. Anything needing a
 # user account runs after it, while the desktop is up and apparently idle — so
 # it has to say so, or a multi-minute download reads as a broken machine.
@@ -753,21 +776,6 @@ check "the progress user unit is installed"  test -f /usr/lib/systemd/user/ik-os
 # guarantees it does.
 check "the progress unit starts with the session" \
     test -L /usr/lib/systemd/user/graphical-session.target.wants/ik-os-provisioning.service
-# The whole point of gating on `bundle check`: a settled machine must do no work
-# and show no window, while a release that adds a package is noticed and shown.
-homebrew_gates_the_bundle() {
-    local f=/usr/libexec/ik-os/ik-os-homebrew
-    grep -qF 'bundle check --file="$BREWFILE" >/dev/null 2>&1; then' "$f" \
-        && grep -qF 'Brewfile already satisfied' "$f"
-}
-check "homebrew gates the bundle on a check" homebrew_gates_the_bundle
-# `set -euo pipefail` plus a pipeline whose command is EXPECTED to fail killed
-# the script before it could record the failure or publish state=failed, leaving
-# the progress window up forever.
-failing_check_cannot_abort() {
-    grep -qF "| sed 's/^/  /' || true" /usr/libexec/ik-os/ik-os-homebrew
-}
-check "the failing bundle check cannot abort" failing_check_cannot_abort
 check "homebrew service enabled"             test -L /etc/systemd/system/multi-user.target.wants/ik-os-homebrew.service
 check "homebrew path watcher enabled"        test -L /etc/systemd/system/multi-user.target.wants/ik-os-homebrew.path
 check "homebrew watcher watches /etc/passwd" bash -c 'grep -q "^PathChanged=/etc/passwd" /usr/lib/systemd/system/ik-os-homebrew.path'

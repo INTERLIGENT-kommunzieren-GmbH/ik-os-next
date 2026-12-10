@@ -35,19 +35,35 @@ check "brew is installed"                    test -x /home/linuxbrew/.linuxbrew/
 # snippet alone leaves brew missing in every GNOME Terminal.
 check "brew is on PATH in a non-login shell" \
     bash -ic 'command -v brew >/dev/null'
-if [[ -x /home/linuxbrew/.linuxbrew/bin/brew ]]; then
-    check "the company Brewfile is satisfied" \
-        bash -c '/home/linuxbrew/.linuxbrew/bin/brew bundle check --file=/usr/share/ik-os/Brewfile'
+# ADR 0025 — the Brewfile is applied only by `ik-os install-default-brew`, so
+# an unsatisfied one on a machine where nobody ran it is the expected state.
+brewfile_satisfied() {
+    local brew=/home/linuxbrew/.linuxbrew/bin/brew
+    [[ -x "$brew" ]] || return 1
+    sudo -H -u "$(stat -c %U /home/linuxbrew/.linuxbrew)" HOMEBREW_NO_AUTO_UPDATE=1 \
+        "$brew" bundle check --file=/usr/share/ik-os/Brewfile >/dev/null 2>&1
+}
+if brewfile_satisfied; then
+    ok "the company Brewfile is satisfied"
 else
-    skip "Brewfile applied" "brew is not installed"
+    skip "the company Brewfile is satisfied" "not installed — run ik-os install-default-brew"
 fi
+check "first-account setup applied no Brewfile" \
+    bash -c '! grep -q "bundle install" /usr/libexec/ik-os/ik-os-homebrew'
 
 echo "-- Flatpak (SDD §15) --"
 check "flathub remote configured"            bash -c 'flatpak remotes --system | grep -q flathub'
 check "flathub is reachable"                 bash -c 'timeout 60 flatpak remote-ls --system flathub >/dev/null'
-# The approved list must actually be installed, not merely attempted. First boot
-# used to swallow install failures and stamp itself done, leaving an empty app
-# store that never retried.
+# ADR 0014 — these ship in the image, so they are there before anyone asks.
+preinstalled_flatpaks_present() {
+    local ref
+    while IFS= read -r ref; do
+        flatpak info --system "$ref" >/dev/null 2>&1 || return 1
+    done < <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' /usr/share/ik-os/preinstalled-flatpaks.list | grep -v '^$')
+}
+check "the preinstalled Flatpaks are present" preinstalled_flatpaks_present
+# ADR 0025 — the rest of the approved list installs only on
+# `ik-os install-default-flatpaks`; until then missing apps are expected.
 flatpaks_installed() {
     local list=/usr/share/ik-os/system-flatpaks.list ref
     [[ -r "$list" ]] || return 0
@@ -56,7 +72,11 @@ flatpaks_installed() {
     done < <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' "$list" | grep -v '^$')
     return 0
 }
-check "every approved Flatpak is installed"  flatpaks_installed
+if flatpaks_installed; then
+    ok "every approved Flatpak is installed"
+else
+    skip "every approved Flatpak is installed" "not installed — run ik-os install-default-flatpaks"
+fi
 # Apps can all be installed and the app store still show nothing: searching
 # needs appstream metadata, which installing apps does not fetch.
 check "appstream metadata is present" \
@@ -118,8 +138,8 @@ check "zenity present"                       command -v zenity
 # account being created -- before that account has a session to draw in.
 check "progress unit enabled for the session" \
     test -L /usr/lib/systemd/user/graphical-session.target.wants/ik-os-provisioning.service
-# The status file the renderer reads. state=done is the resting state of a
-# machine whose Brewfile is satisfied; anything else means work or a failure.
+# The status file the renderer reads. state=done is the resting state once
+# Homebrew is installed; anything else means work or a failure.
 STATUS=/run/ik-os/provisioning.status
 check "provisioning state was published"     test -s "$STATUS"
 provisioning_settled() {
@@ -127,19 +147,6 @@ provisioning_settled() {
     grep -qx 'state=done' "$STATUS"
 }
 check "provisioning reached a done state"    provisioning_settled
-# The gate that answers "does a release that adds a package install it?": the
-# bundle is only run when this check says it is unsatisfied, so on a settled
-# machine it must pass.
-brewfile_gate_is_satisfied() {
-    local brew=/home/linuxbrew/.linuxbrew/bin/brew
-    [[ -x "$brew" ]] || return 1
-    sudo -H -u "$USER_NAME" HOMEBREW_NO_AUTO_UPDATE=1 \
-        "$brew" bundle check --file=/usr/share/ik-os/Brewfile >/dev/null 2>&1
-}
-check "the Brewfile gate reports satisfied"  brewfile_gate_is_satisfied
-# An unchanged Brewfile that failed before retries silently. Its presence on a
-# healthy machine means the toolset is incomplete and nobody is being told.
-check "no Brewfile is stuck failing"         test ! -e /var/lib/ik-os/homebrew/failed-for
 
 echo "-- no failed units --"
 # systemd-networkd-wait-online failing after a 2-minute timeout was invisible

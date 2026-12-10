@@ -1,5 +1,5 @@
 [Unit]
-Description=Install Homebrew and apply the company Brewfile
+Description=Install Homebrew for the first account
 Documentation=https://github.com/interligent-kommunzieren-gmbh/ik-os-next
 # Downloads from GitHub and the Homebrew CDN.
 After=network-online.target
@@ -17,10 +17,11 @@ Type=oneshot
 # interrupting a multi-minute download.
 ExecStart=/usr/bin/systemd-inhibit \
     --what=shutdown --mode=block --who="ik-os" \
-    --why="ik-os is installing developer tooling" \
+    --why="ik-os is installing Homebrew" \
     /usr/libexec/ik-os/ik-os-homebrew
-# Homebrew bootstrap plus a Brewfile with casks is a long download.
-TimeoutStartSec=45min
+# The bootstrap only: a git clone and a portable Ruby. The company Brewfile is
+# applied by `ik-os install-default-brew`, not here (ADR 0025).
+TimeoutStartSec=20min
 StandardOutput=journal
 
 [Install]
