@@ -1,3 +1,0 @@
-docker:
-  ghcr.io/interligent-kommunzieren-gmbh/ik-os-next:
-    use-sigstore-attachments: true

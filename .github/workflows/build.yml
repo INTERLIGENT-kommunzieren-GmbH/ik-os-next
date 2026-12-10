@@ -1,414 +1,183 @@
 ---
-name: Build image
-
+name: Build container image
 on:
   pull_request:
-    branches: [main]
-  push:
-    branches: [main]
-    paths-ignore: ['**/*.md', 'docs/**']
+    branches:
+      - main
   schedule:
-    # Weekly rebuild picks up Debian security updates (SDD §50).
-    - cron: "0 3 * * 3"
+    - cron: "0 0 * * 3" # 00:00 UTC Wednesday
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**/README.md'
   workflow_dispatch:
-    inputs:
-      channel:
-        description: "Release channel to publish"
-        type: choice
-        options: [testing, stable]
-        default: testing
 
 env:
-  IMAGE_NAME: ik-os-next
-  IMAGE_REGISTRY: ghcr.io/${{ github.repository_owner }}
-  CHANNEL: ${{ inputs.channel || 'testing' }}
+  IMAGE_DESC: "Interligent developer desktop, built on Bluefin Dakota"
+  IMAGE_KEYWORDS: "bootc,bluefin,dakota,gnome-os"
+  IMAGE_LOGO_URL: "https://avatars.githubusercontent.com/u/120078124?s=200&v=4"  # Put your own image here for a fancy profile on https://artifacthub.io/!
+  IMAGE_NAME: "${{ github.event.repository.name }}"  # output image name, usually same as repo name
+  IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
+  DEFAULT_TAG: "stable"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}-${{ inputs.brand_name}}-${{ inputs.stream_name }}
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: Build and push
-    runs-on: ubuntu-24.04
+  build_push:
+    name: Build and push image
+    runs-on: ubuntu-26.04
+
     permissions:
       contents: read
       packages: write
       id-token: write
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      image: ${{ steps.meta.outputs.image }}
 
     steps:
-      - uses: actions/checkout@v5
-
-      # Before the build, not after: the image embeds config/company/cosign.pub
-      # and refuses anything not signed by its pair (SDD §45). If the two have
-      # drifted, every machine rejects the image — and finding that out after a
-      # 90-minute build and a push is finding it out too late. The private key is
-      # write-only once set, so deriving the public key from it is the only way to
-      # know the two still match.
-      - name: Install cosign
-        if: github.event_name != 'pull_request'
-        uses: sigstore/cosign-installer@v3
-
-      - name: The signing key must match the public key in the image
-        if: github.event_name != 'pull_request'
-        env:
-          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+      - name: Prepare environment
         run: |
-          if [[ -z "$COSIGN_PRIVATE_KEY" ]]; then
-            echo "::error::SIGNING_SECRET is not set. The build would push an"
-            echo "unsigned image that every machine then refuses (SDD §45)."
-            exit 1
-          fi
-          COSIGN_PASSWORD="" cosign public-key --key env://COSIGN_PRIVATE_KEY \
-            > /tmp/from-secret.pub
-          if ! diff -u config/company/cosign.pub /tmp/from-secret.pub; then
-            echo "::error::SIGNING_SECRET does not match config/company/cosign.pub."
-            echo "The image would trust one key and be signed with another."
-            echo "Rotate both together — see docs/releases.md."
-            exit 1
-          fi
-          echo "signing key matches the public key shipped in the image"
+          # Lowercase the image uri
+          echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}" >> ${GITHUB_ENV}
+          echo "IMAGE_NAME=${IMAGE_NAME,,}" >> ${GITHUB_ENV}
 
-      - name: Free up disk space
-        uses: ublue-os/remove-unwanted-software@v9
+      # These stage versions are pinned by https://github.com/renovatebot/renovate
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # This is optional, but if you see that your builds are way too big for the runners, you can enable this by uncommenting the following lines:
+      # - name: Maximize build space
+      #   uses: ublue-os/remove-unwanted-software@517622d6452028f266b7ba4cc9a123b5f58a6b53 # v7
+      #   with:
+      #     remove-codeql: true
+
+      - name: Get current date
+        id: date
+        run: |
+          # This generates a timestamp like what is defined on the ArtifactHub documentation
+          # E.G: 2022-02-08T15:38:15Z'
+          # https://artifacthub.io/docs/topics/repositories/container-images/
+          # https://linux.die.net/man/1/date
+          echo "date=$(date -u +%Y\-%m\-%d\T%H\:%M\:%S\Z)" >> $GITHUB_OUTPUT
+
+      # Image metadata for https://artifacthub.io/ - This is optional but is highly recommended so we all can get a index of all the custom images
+      # The metadata by itself is not going to do anything, you choose if you want your image to be on ArtifactHub or not.
+      - name: Image Metadata
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: metadata
         with:
-          remove-codeql: true
+          # This generates all the tags for your image, you can add custom tags here too!
+          # Default tags are "$DEFAULT_TAG" and "$DEFAULT_TAG.$date".
+          tags: |
+            type=raw,value=${{ env.DEFAULT_TAG }}
+            type=raw,value=${{ env.DEFAULT_TAG }}.{{date 'YYYYMMDD'}}
+            type=raw,value={{date 'YYYYMMDD'}}
+            type=sha,enable=${{ github.event_name == 'pull_request' }}
+            type=ref,event=pr
+          labels: |
+            io.artifacthub.package.readme-url=https://raw.githubusercontent.com/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}/${{ github.sha }}/README.md
+            org.opencontainers.image.created=${{ steps.date.outputs.date }}
+            org.opencontainers.image.description=${{ env.IMAGE_DESC }}
+            org.opencontainers.image.documentation=https://raw.githubusercontent.com/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}/${{ github.sha }}/README.md
+            org.opencontainers.image.source=https://github.com/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}/blob/${{ github.sha }}/Containerfile
+            org.opencontainers.image.title=${{ env.IMAGE_NAME }}
+            org.opencontainers.image.url=https://github.com/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}/tree/${{ github.sha }}
+            org.opencontainers.image.vendor=${{ github.repository_owner }}
+            org.opencontainers.image.version=${{ env.DEFAULT_TAG }}.{{date 'YYYYMMDD'}}
+            io.artifacthub.package.deprecated=false
+            io.artifacthub.package.keywords=${{ env.IMAGE_KEYWORDS }}
+            io.artifacthub.package.license=Apache-2.0
+            io.artifacthub.package.logo-url=${{ env.IMAGE_LOGO_URL }}
+            io.artifacthub.package.prerelease=false
+            containers.bootc=1
+          sep-tags: " "
+          sep-annotations: " "
 
-      - name: Prepare
-        id: meta
-        run: |
-          echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}" >> "$GITHUB_ENV"
-          echo "image=${IMAGE_REGISTRY,,}/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
-          echo "version=${CHANNEL}.$(date -u +%Y%m%d).${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
-
-      # SDD §5 — the testing and stable channels must Secure Boot, so a missing
-      # signing key has to stop the build (Rule 18).
-      #
-      # This step used to carry `&& env.MOK_KEY != ''` in its own `if:`, and it is
-      # also the only place that sets SECURE_BOOT_SIGNING=required. The two
-      # together made the guard unreachable: no secret meant the step was
-      # skipped, which left the committed default of `optional` in place, so
-      # 40-boot.sh took its developer-build branch and published an image with an
-      # unsigned bootloader under a green tick. The condition that was supposed
-      # to enforce signing was the condition that disabled the enforcement.
-      #
-      # The step now always runs off a pull request and decides in the open.
-      # Only the private half is a secret; the certificate is committed, the same
-      # split as cosign (see docs/adr/0002-secure-boot.md).
-      - name: Stage the Secure Boot signing key
-        if: github.event_name != 'pull_request'
-        env:
-          MOK_KEY: ${{ secrets.SECURE_BOOT_MOK_KEY }}
-          ALLOW_UNSIGNED: ${{ vars.ALLOW_UNSIGNED_BOOTLOADER }}
-        run: |
-          CERT=config/company/ik-os-mok.crt
-
-          # The two halves go missing for different reasons and want different
-          # fixes, so they are reported separately rather than as "not configured".
-          if [[ -s "$CERT" && -z "$MOK_KEY" ]]; then
-            echo "::error title=Secure Boot key missing::${CERT} is committed, so this repository expects to sign, but the SECURE_BOOT_MOK_KEY secret is not set. Either set it (gh secret set SECURE_BOOT_MOK_KEY < ik-os-mok.key) or remove the certificate if signing is being abandoned."
-            exit 1
-          fi
-          if [[ ! -s "$CERT" && -n "$MOK_KEY" ]]; then
-            echo "::error title=Secure Boot certificate missing::SECURE_BOOT_MOK_KEY is set but ${CERT} is not in the repository. The certificate is the public half and belongs in the tree: every machine enrols it, and the build compares the key against it. Commit it."
-            exit 1
-          fi
-
-          if [[ -s "$CERT" && -n "$MOK_KEY" ]]; then
-            mkdir -p secrets
-            printf '%s' "$MOK_KEY" > secrets/ik-os-mok.key
-            chmod 600 secrets/ik-os-mok.key
-
-            # Validate here rather than letting sbsign discover it 20 minutes
-            # into the build. `-passin pass:` instead of a prompt on purpose:
-            # sbsign cannot type a passphrase either, so an encrypted key must
-            # fail now and say why.
-            if ! openssl pkey -in secrets/ik-os-mok.key -passin pass: -noout 2>/dev/null; then
-              echo "::error::SECURE_BOOT_MOK_KEY is not a readable unencrypted private key."
-              exit 1
-            fi
-            if ! openssl x509 -in "$CERT" -noout 2>/dev/null; then
-              echo "::error::${CERT} is not a readable certificate."
-              exit 1
-            fi
-            # The reason the certificate is in the tree: this comparison. A MOK
-            # rotated by accident would otherwise build cleanly and then fail to
-            # boot on every machine that has the old one enrolled.
-            if ! diff -q \
-                 <(openssl pkey -in secrets/ik-os-mok.key -passin pass: -pubout) \
-                 <(openssl x509 -in "$CERT" -noout -pubkey) >/dev/null; then
-              echo "::error title=MOK mismatch::SECURE_BOOT_MOK_KEY does not match ${CERT}. Machines have the certificate enrolled, so signing with a different key produces images that will not boot. Rotate both halves together."
-              exit 1
-            fi
-            echo "MOK subject: $(openssl x509 -in "$CERT" -noout -subject)"
-            echo "MOK expires: $(openssl x509 -in "$CERT" -noout -enddate)"
-
-            sed -i 's/^SECURE_BOOT_SIGNING=.*/SECURE_BOOT_SIGNING=required/' \
-              config/boot/secure-boot.env
-            echo "SECURE_BOOT_EXPECTED=yes" >> "$GITHUB_ENV"
-            echo "systemd-boot will be signed with the company MOK (SECURE_BOOT_SIGNING=required)"
-            exit 0
-          fi
-
-          # Neither half. Rule 18 says fail rather than ship something that
-          # cannot Secure Boot — but silently red is no better than silently
-          # unsigned, so there is one deliberate, auditable way past it: the
-          # repository variable ALLOW_UNSIGNED_BOOTLOADER=yes. Setting a variable
-          # is a recorded act in the repository settings; the skipped step was not.
-          if [[ "$ALLOW_UNSIGNED" == "yes" ]]; then
-            echo "SECURE_BOOT_EXPECTED=no" >> "$GITHUB_ENV"
-            echo "::warning title=Unsigned bootloader::ALLOW_UNSIGNED_BOOTLOADER=yes, so this build produces an image that CANNOT Secure Boot (SDD §5). It is not promotable to stable. Unset the variable once the MOK is configured."
-            exit 0
-          fi
-
-          echo "::error title=No Secure Boot signing key::Neither ${CERT} nor the SECURE_BOOT_MOK_KEY secret exists, so systemd-boot cannot be signed and the image will not Secure Boot (SDD §5, ADR 0002). Rule 18: refusing to publish it."
-          echo "To fix, generate a Machine Owner Key. The certificate is public and"
-          echo "belongs in the repository; the key is secret and must not go near it."
-          echo "  openssl req -new -x509 -newkey rsa:2048 -nodes -days 3650 \\"
-          echo "    -subj '/CN=INTERLIGENT kommunizieren GmbH ik-os MOK/' \\"
-          echo "    -keyout ik-os-mok.key -out ik-os-mok.crt"
-          echo "  cp ik-os-mok.crt ${CERT} && git add ${CERT}   # public half, committed"
-          echo "  gh secret set SECURE_BOOT_MOK_KEY < ik-os-mok.key"
-          echo "  # then store ik-os-mok.key durably OUTSIDE the repository"
-          echo "Or, to keep building unsigned images deliberately and on the record:"
-          echo "  gh variable set ALLOW_UNSIGNED_BOOTLOADER --body yes"
-          exit 1
-
-      - name: Build image
-        id: build
-        run: |
-          # The MOK key goes in as a build secret, not through the context: the
-          # ctx stage copies a fixed list of directories and `secrets/` is not
-          # one of them, so a key written to the workspace is not visible to
-          # 40-boot.sh at all. That is how the first signed build failed.
-          SB_ARGS=()
-          if [[ "${SECURE_BOOT_EXPECTED:-no}" == yes ]]; then
-            SB_ARGS+=(--secret "id=ik-os-mok-key,src=secrets/ik-os-mok.key")
-          fi
-
-          # The label lets promote.yml check the Secure Boot state from the
-          # registry metadata alone. It records this workflow's intent, not the
-          # image's content — but verify-image.sh runs inside the build and fails
-          # if `required` did not produce a signed binary, so a label of "yes" on
-          # an image that exists means the binary is signed.
-          podman build \
-            "${SB_ARGS[@]}" \
-            --build-arg "IK_OS_VERSION=${{ steps.meta.outputs.version }}" \
-            --build-arg "IK_OS_BUILD_ID=${GITHUB_RUN_ID}" \
-            --build-arg "IK_OS_CHANNEL=${CHANNEL}" \
-            --build-arg "SHA_HEAD_SHORT=$(git rev-parse --short HEAD)" \
-            --label "com.interligent.ik-os.secureboot=${SECURE_BOOT_EXPECTED:-no}" \
-            --tag "${IMAGE_NAME}:${CHANNEL}" \
-            .
-          rm -rf secrets
-
-      - name: Record the release manifest
-        run: |
-          podman run --rm "${IMAGE_NAME}:${CHANNEL}" \
-            cat /usr/share/ik-os/release.env | tee release.env
-          podman run --rm "${IMAGE_NAME}:${CHANNEL}" \
-            cat /usr/share/ik-os/packages.manifest > packages.manifest
-          wc -l packages.manifest
-
-      # SDD §46 — every release ships an SBOM.
-      # syft cannot read podman's local storage. Its podman provider talks to the
-      # podman API socket, which a GitHub runner does not have, so a bare
-      # `ik-os:testing` falls through every other provider and ends up asking
-      # Docker Hub for library/ik-os. Export the image and scan the export
-      # instead: no daemon, no registry, no credentials.
-      #
-      # The export is an OCI layout DIRECTORY, not an oci-archive tarball, and
-      # that distinction is load-bearing. syft's image layer (stereoscope)
-      # unpacks an oci-archive to a temp directory first, and that unpack applies
-      # a 2 GiB per-entry decompression-bomb limit (pkg/file/tarutil.go). Each
-      # layer blob is one entry in that outer tar, so the largest layer is
-      # measured against the limit as a single file — and it crossed once Sidra,
-      # Teams and DevPod were vendored into the image:
-      #
-      #   zip read limit hit (potential decompression bomb attack):
-      #   copied 2147483648, limit 2147483648
-      #
-      # That blob was already 1.795 GiB two weeks earlier, so the ceiling was
-      # always going to be reached; the vendored applications only decided when.
-      # There is no knob to raise it — stereoscope exposes SetPerFileReadLimit to
-      # Go callers and syft does not surface it. The oci-dir provider reads the
-      # layout in place via go-containerregistry and never unpacks the outer
-      # container, so the limit is not in the path at all. Verified equivalent on
-      # the same image before switching: 5384 packages from either source, the
-      # only difference being the name syft gives the source artifact. It also
-      # writes the image once instead of twice.
-      - name: Install syft
-        run: |
-          # Downloaded then run, not piped into sh: a pipeline hides curl's exit
-          # status (the same reason the Containerfile does this for rustup).
-          curl --proto '=https' --tlsv1.2 -sSfo /tmp/syft.sh https://get.anchore.io/syft
-          sudo sh /tmp/syft.sh -b /usr/local/bin
-          rm -f /tmp/syft.sh
-          syft --version
-
-      - name: Generate SBOM
-        run: |
-          layout="${RUNNER_TEMP}/ik-os-oci-layout"
-          echo "disk before export:"; df -h / | tail -1
-          podman save --format oci-dir -o "${layout}" "${IMAGE_NAME}:${CHANNEL}"
-          du -sh "${layout}"
-          # Reported on every build because the 2 GiB per-entry limit described
-          # above is invisible until it is crossed. This is the number that says
-          # how much headroom the image has left, and the first line of the
-          # answer if a future syft or cosign step starts refusing the layers.
-          echo "largest layer blob:"
-          ls -lS "${layout}/blobs/sha256" | awk 'NR==2 {print $5, "bytes", $9}'
-          echo "disk after export:"; df -h / | tail -1
-          syft scan "oci-dir:${layout}" -o spdx-json > ik-os.spdx.json
-          # Reclaimed before the push, which needs the room more than this does.
-          rm -rf "${layout}"
-          test -s ik-os.spdx.json
-          # jq, not grep: "SPDXRef-Package" also appears in every relationship
-          # entry, which overcounts by ~60x (5014 vs 85 on a test image).
-          sbom_packages=$(jq '.packages | length' ik-os.spdx.json)
-          echo "SBOM: $(wc -c < ik-os.spdx.json) bytes, ${sbom_packages} packages"
-          # `test -s` passes on an SBOM that silently lost the dpkg cataloger,
-          # which is the failure that matters: a release would ship an SBOM that
-          # omits the OS. Every dpkg package must at least be accounted for.
-          # syft finds those plus binaries and bundled ecosystems (5384 against
-          # 984 dpkg packages on the image this change was measured against), so
-          # the floor is generous and only trips on a genuinely broken scan.
-          dpkg_packages=$(wc -l < packages.manifest)
-          if [[ "${sbom_packages}" -lt "${dpkg_packages}" ]]; then
-            echo "::error::SBOM lists ${sbom_packages} packages, fewer than the ${dpkg_packages} dpkg packages in the image"
-            exit 1
-          fi
-          echo "disk after cleanup:"; df -h / | tail -1
-
-      - name: Upload build metadata
-        uses: actions/upload-artifact@v7
+      - name: Build Image
+        id: build_image
+        uses: redhat-actions/buildah-build@719e3c40d8af9790c23eca13f7daa339f2867034 # v3.1.0
         with:
-          name: ik-os-metadata-${{ env.CHANNEL }}
-          path: |
-            release.env
-            packages.manifest
-            ik-os.spdx.json
+          containerfiles: |
+            ./Containerfile
+          # Postfix image name with -custom to make it a little more descriptive
+          # Syntax: https://docs.github.com/en/actions/learn-github-actions/expressions#format
+          image: ${{ env.IMAGE_NAME }}
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+          oci: false
+          # v3 squashes by default; keep layers so bootc updates stay incremental
+          squash: false
 
-      # GITHUB_TOKEN is the intended credential. It was refused at first because
-      # the ik-os-next package already existed — an orphan from the Fedora-44
-      # daily lineage — and a package that a push does not create grants nothing
-      # implicitly. The fix was on the package, not here: Manage Actions access
-      # now lists this repository with the Admin role (docs/releases.md).
-      #
-      # GHCR_TOKEN (a PAT) is still preferred when set, so a lost grant can be
-      # worked around without editing a workflow. Leave it unset. The credential
-      # actually used is logged, so if the ACL ever disappears the failure names
-      # what was tried instead of looking like a workflow regression.
-      #
-      # --password-stdin, not -p: the latter puts the credential in the process
-      # list of a machine running other people's code.
-      - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
-        env:
-          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if [[ -n "$GHCR_TOKEN" ]]; then
-            echo "authenticating with GHCR_TOKEN (PAT)"
-            token="$GHCR_TOKEN"
-          else
-            echo "authenticating with GITHUB_TOKEN (no PAT configured)"
-            token="$GITHUB_TOKEN"
-          fi
+      # Rechunk is a script that we use on Universal Blue to make sure there isnt a single huge layer when your image gets published.
+      # This does not make your image faster to download, just provides better resumability and fixes a few errors.
+      # Documentation for Rechunk is provided on their github repository at https://github.com/hhd-dev/rechunk
+      # You can enable it by uncommenting the following lines:
+      # - name: Run Rechunker
+      #   id: rechunk
+      #   uses: hhd-dev/rechunk@f153348d8100c1f504dec435460a0d7baf11a9d2 # v1.1.1
+      #   with:
+      #     rechunk: 'ghcr.io/hhd-dev/rechunk:v1.0.1'
+      #     ref: "localhost/${{ env.IMAGE_NAME }}:${{ env.DEFAULT_TAG }}"
+      #     prev-ref: "${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.DEFAULT_TAG }}"
+      #     skip_compression: true
+      #     version: ${{ env.CENTOS_VERSION }}
+      #     labels: ${{ steps.metadata.outputs.labels }} # Rechunk strips out all the labels during build, this needs to be reapplied here with newline separator
 
-          # One credential file, shared by both tools, because they disagree about
-          # where it lives: podman reads REGISTRY_AUTH_FILE, while cosign uses
-          # go-containerregistry and reads $DOCKER_CONFIG/config.json. Leave them
-          # to their defaults and `podman push` succeeds while `cosign sign` fails
-          # with UNAUTHORIZED on the same registry in the same job — which is
-          # exactly what happened on the first successful push. The formats are
-          # compatible, so one file serves both.
-          auth="${RUNNER_TEMP}/docker"
-          mkdir -p "$auth"
-          echo "DOCKER_CONFIG=${auth}"                >> "$GITHUB_ENV"
-          echo "REGISTRY_AUTH_FILE=${auth}/config.json" >> "$GITHUB_ENV"
+      # This is necessary so that the podman socket can find the rechunked image on its storage
+      # - name: Load in podman and tag
+      #   run: |
+      #     IMAGE=$(podman pull ${{ steps.rechunk.outputs.ref }})
+      #     sudo rm -rf ${{ steps.rechunk.outputs.output }}
+      #     for tag in ${{ steps.metadata.outputs.tags }}; do
+      #       podman tag $IMAGE ${{ env.IMAGE_NAME }}:$tag
+      #     done
 
-          printf '%s' "$token" \
-            | podman login ghcr.io -u "${{ github.actor }}" --password-stdin \
-                --authfile "${auth}/config.json"
+      # These `if` statements are so that pull requests for your custom images do not make it publish any packages under your name without you knowing
+      # They also check if the runner is on the default branch so that things like the merge queue (if you enable it), are going to work
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-          # Prove the file cosign will read actually carries the entry, here
-          # rather than after a 20-minute build and a completed push.
-          python3 -c "import json,sys; d=json.load(open(sys.argv[1])); \
-            sys.exit(0 if 'ghcr.io' in d.get('auths',{}) else 1)" \
-            "${auth}/config.json" \
-            || { echo "podman login wrote no ghcr.io entry to ${auth}/config.json"; exit 1; }
-          echo "credentials written to ${auth}/config.json for both podman and cosign"
-
-      - name: Push
+      - name: Push To GHCR
+        uses: redhat-actions/push-to-registry@94ade333c38ecc0e60e94785125d9a52ca423b37 # v3.0.0
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         id: push
-        if: github.event_name != 'pull_request'
-        run: |
-          IMAGE="${IMAGE_REGISTRY}/${IMAGE_NAME}"
-          for tag in "${CHANNEL}" "${{ steps.meta.outputs.version }}"; do
-            podman push "${IMAGE_NAME}:${CHANNEL}" "docker://${IMAGE}:${tag}"
-          done
-          DIGEST=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE}:${CHANNEL}")
-          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
-          echo "Pushed ${IMAGE}@${DIGEST}"
-
-      # SDD §45 — production images are signed, and signing uses a CI-held key,
-      # never a developer workstation. cosign is installed at the top of the job,
-      # where the key is checked against the one the image embeds.
-      # Both steps retry the whole cosign invocation, not just its HTTP calls,
-      # because a registry push can genuinely be flaky and cosign's own retry
-      # only covers a single request.
-      #
-      # The signature goes to the transparency log; the SBOM attestation does
-      # not. See the attest step for why — it is not a preference.
-      - name: Sign the image by digest
-        if: github.event_name != 'pull_request'
         env:
-          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
-        run: |
-          for attempt in 1 2 3; do
-            cosign sign -y --key env://COSIGN_PRIVATE_KEY \
-              "${IMAGE_REGISTRY}/${IMAGE_NAME}@${{ steps.push.outputs.digest }}" && exit 0
-            echo "::warning::cosign sign failed (attempt ${attempt}/3), retrying"
-            sleep $(( attempt * 20 ))
-          done
-          echo "::error::cosign sign failed three times — refusing to ship an unsigned image (Rule 18)"
-          exit 1
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ github.token }}
+        with:
+          registry: ${{ env.IMAGE_REGISTRY }}
+          image: ${{ env.IMAGE_NAME }}
+          tags: ${{ steps.metadata.outputs.tags }}
+          username: ${{ env.REGISTRY_USER }}
+          password: ${{ env.REGISTRY_PASSWORD }}
 
-      # --tlog-upload=false, for two independent reasons.
-      #
-      # 1. It cannot work. The SBOM is ~49 MiB (5,381 packages, but also 51,091
-      #    catalogued files and 70,895 relationships), and cosign base64-encodes
-      #    the DSSE envelope into the request body. rekor.sigstore.dev refuses an
-      #    entry that size, deterministically — this failed three identical
-      #    retries on 2026-08-31 while `cosign sign`, whose payload is a few
-      #    hundred bytes, succeeded in the same job minutes earlier. It was never
-      #    a transient outage.
-      # 2. It should not work. The transparency log is public and immutable.
-      #    Uploading this SBOM publishes the exact package-and-version inventory
-      #    of every company machine, permanently and unremovably. That is a
-      #    disclosure decision, and nobody made it.
-      #
-      # The attestation is still attached to the image in the registry, which is
-      # where anything would look for it. Nothing in this repository verifies it
-      # today; whatever does must pass --insecure-ignore-tlog, because there is
-      # deliberately no log entry to find.
-      - name: Attach the SBOM to the image
-        if: github.event_name != 'pull_request'
-        env:
-          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+      # This section is optional and only needs to be enabled if you plan on distributing
+      # your project for others to consume. You will need to create a public and private key
+      # using Cosign and save the private key as a repository secret in Github for this workflow
+      # to consume. For more details, review the image signing section of the README.
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        with:
+          # be careful when upgrading major versions
+          cosign-release: 'v3.1.4'
+
+      - name: Sign container image
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         run: |
-          ls -l ik-os.spdx.json
-          for attempt in 1 2 3; do
-            cosign attest -y --tlog-upload=false \
-              --predicate ik-os.spdx.json --type spdxjson \
-              --key env://COSIGN_PRIVATE_KEY \
-              "${IMAGE_REGISTRY}/${IMAGE_NAME}@${{ steps.push.outputs.digest }}" && exit 0
-            echo "::warning::cosign attest failed (attempt ${attempt}/3), retrying"
-            sleep $(( attempt * 20 ))
-          done
-          echo "::error::cosign attest failed three times — the image is signed but has no SBOM attestation"
-          exit 1
+          IMAGE_FULL="${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAME }}"
+          # Sign using the digest instead of tags for better security
+          # Keep cosign 2's signature format (.sig tag, no Rekor v2 signing config):
+          # rpm-ostree/containers-image only verify that format on clients.
+          # https://github.com/containers/container-libs/issues/388
+          # https://github.com/coreos/rpm-ostree/issues/5509
+          cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY $IMAGE_FULL@${{ steps.push.outputs.digest }}
+        env:
+          COSIGN_EXPERIMENTAL: false
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
