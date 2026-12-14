@@ -13,14 +13,13 @@ on:
     branches:
       - main
     paths:
-      - './disk_config/disk.toml'
-      - './.github/workflows/build-disk.yml'
+      - 'build_files/install-to-disk.sh'
+      - '.github/workflows/build-disk.yml'
 
 env:
   IMAGE_NAME: ${{ github.event.repository.name }} # output of build.yml, keep in sync
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
   DEFAULT_TAG: "stable"
-  BIB_IMAGE: "quay.io/centos-bootc/bootc-image-builder:latest" # upstream default; previous pin ghcr.io/lorbuschris/bootc-image-builder:20250608 (for osbuild PR #954) now 403s and the regression is resolved upstream
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
@@ -33,8 +32,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # No anaconda-iso: it installs RPMs and Dakota has none. Install from the
-        # Bluefin Dakota ISO and `bootc switch` instead (see README).
+        # No ISO: install from the Bluefin Dakota ISO and `bootc switch` instead
+        # (see README).
         disk-type: ["qcow2"]
     permissions:
       contents: read
@@ -63,40 +62,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Keep bwrap children in the parent AppArmor profile
-        # Ubuntu 26.04's bwrap-userns-restrict AppArmor profile attaches to
-        # /usr/bin/bwrap by path, also inside the privileged builder container,
-        # and drops every capability from what bwrap starts. osbuild runs its
-        # stages under bwrap, so it can't chown or mount ("mount:
-        # /run/osbuild/...: permission denied"). This is the override the bootc
-        # project uses on its own runners (bootc-dev/actions#55), through the
-        # profile's local include: AppArmor and both profiles stay loaded.
-        # No-op where the profile isn't enforced.
+      - name: Install qemu-img
         run: |
-          if sudo test -r /etc/apparmor.d/bwrap-userns-restrict &&
-             sudo test -r /sys/kernel/security/apparmor/profiles &&
-             sudo grep -qx 'bwrap (enforce)' /sys/kernel/security/apparmor/profiles; then
-            printf '%s\n' 'priority=100 allow file rwlkm /**,' 'priority=100 allow ix /**,' \
-              | sudo tee /etc/apparmor.d/local/bwrap-userns-restrict >/dev/null
-            sudo apparmor_parser -Q /etc/apparmor.d/bwrap-userns-restrict
-            sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
-            echo "bwrap AppArmor override installed"
-          else
-            echo "bwrap-userns-restrict not enforced on this runner, nothing to do"
-          fi
+          sudo apt-get update
+          sudo apt-get install -y qemu-utils
 
+      - name: Pull image
+        run: sudo podman pull "${IMAGE_REGISTRY}/${IMAGE_NAME}:${DEFAULT_TAG}"
+
+      # bootc-image-builder can't build Dakota images: it runs lsinitrd inside
+      # the image, and Dakota ships no dracut tools. Install with bootc itself,
+      # as Dakota does.
       - name: Build disk images
         id: build
-        uses: osbuild/bootc-image-builder-action@8661cd3832544ad68c12dcde8681b13ab0f56a8d # main
-        with:
-          builder-image: ${{ env.BIB_IMAGE }}
-          config-file: ./disk_config/disk.toml
-          image: ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.DEFAULT_TAG }}
-          chown: ${{ env.USER_UID }}:${{ env.USER_GID }}
-          types: ${{ matrix.disk-type }}
-          # Dakota declares its root filesystem (xfs) and bootloader (systemd-boot)
-          # in /usr/lib/bootc/install, so no --rootfs override.
-          additional-args: --use-librepo=True
+        run: |
+          sudo ./build_files/install-to-disk.sh \
+            "${IMAGE_REGISTRY}/${IMAGE_NAME}:${DEFAULT_TAG}" "${DISK_TYPE}" output
+          sudo chown -R "${USER_UID}:${USER_GID}" output
+          (cd "output/${DISK_TYPE}" && sha256sum "disk.${DISK_TYPE}" > "disk.${DISK_TYPE}.sha256")
+          echo "output-directory=output/${DISK_TYPE}" >> "${GITHUB_OUTPUT}"
 
       - name: Upload disk images and Checksum to Job Artifacts
         if: inputs.upload-to-s3 != true && github.event_name != 'pull_request'

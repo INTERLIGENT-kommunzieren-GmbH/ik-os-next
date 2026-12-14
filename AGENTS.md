@@ -33,10 +33,13 @@ stage, never in the image stage.
     just build        # podman build -> localhost/ik-os-next:stable
     just lint         # shellcheck
     just check        # Justfile formatting
-    just build-qcow2  # bootable VM image via bootc-image-builder (needs sudo)
+    just build-qcow2  # VM disk via `bootc install to-disk` (needs sudo)
 
-There is no ISO target: bootc-image-builder's anaconda-iso installs RPMs.
-Install from the Bluefin Dakota ISO, then `bootc switch` (see README).
+bootc-image-builder doesn't work with Dakota: it runs `lsinitrd` inside the
+image, and Dakota ships no dracut tools. Disk images come from
+`build_files/install-to-disk.sh`, which runs `bootc install to-disk` the way
+Dakota does. There is no ISO target: install from the Bluefin Dakota ISO, then
+`bootc switch` (see README).
 
 ## Coding Style
 
