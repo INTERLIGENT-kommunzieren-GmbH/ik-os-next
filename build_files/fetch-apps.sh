@@ -191,4 +191,17 @@ json.dump([{"filetype": "jpg", "id": n,
 PYEOF
 chmod 644 "${TBG_DIR}/config.json"
 
+### Boot splash watermark, as an initramfs overlay
+# Dakota builds its initramfs from source and ships no dracut to rebuild it.
+# The kernel unpacks concatenated cpio archives in order, later files winning,
+# so build.sh appends this archive to Dakota's initramfs.img. Plymouth starts
+# in the initramfs, so that is where the boot splash reads its watermark from.
+PLY_ROOT=/tmp/plymouth-overlay
+install -D -m 0644 /ctx/logos/plymouth/watermark.png \
+    "${PLY_ROOT}/usr/share/plymouth/themes/spinner/watermark.png"
+(cd "$PLY_ROOT" && find usr -print | LC_ALL=C sort |
+    cpio -o -H newc -R 0:0 --reproducible) >"$OUT/meta/ik-plymouth.cpio"
+grep -qx "usr/share/plymouth/themes/spinner/watermark.png" \
+    <<<"$(cpio -it <"$OUT/meta/ik-plymouth.cpio")"
+
 cat "$OUT/meta/versions"

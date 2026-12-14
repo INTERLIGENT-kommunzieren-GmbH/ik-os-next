@@ -18,8 +18,9 @@ stage, never in the image stage.
   Desktop (.deb), Sidra and teams-for-linux (RPMs), and renders the Teams
   backgrounds into `/out`. The image stage (Dakota) runs `build_files/build.sh`.
 - `build_files/build.sh`: installs `/out`, then CA trust, office VPN, cosign key,
-  Flatpak preinstalls, GDM logo, desktop backgrounds and the Teams background
-  service. It asserts what it installs: every `ldd` resolves, every gsettings
+  Flatpak preinstalls, boot-splash watermark (a cpio appended to the
+  initramfs, since there is no dracut), GDM logo, desktop backgrounds and the
+  Teams background service. It asserts what it installs: every `ldd` resolves, every gsettings
   default reads back, and Dakota still ships the tools we rely on.
 - `system_files/`: static files that mirror their destination paths.
 - `flatpaks/additional-flatpaks.list`: becomes

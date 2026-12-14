@@ -15,7 +15,7 @@ weekly and on every push to `main`, and signed with cosign.
   with company video backgrounds, Sidra. draw.io is installed as a Flatpak.
 - **Network:** the Interligent CA in the system trust store, and the
   `ik-office` OpenVPN connection (it prompts for credentials and stores none).
-- **Branding:** the company login-screen logo and desktop backgrounds, with
+- **Branding:** the company boot-splash watermark, login-screen logo and desktop backgrounds, with
   `ik-hubble.jpg` as the default.
 - **Updates:** a cosign key for verifying this image.
 
@@ -40,7 +40,7 @@ fresh install is the supported path.
 |-----------------------------------------|---------------------------------------------------------|
 | `dnf install mc`                        | dropped: no package manager. `brew install midnight-commander` |
 | qemu, edk2-ovmf, virtiofsd via dnf      | already in Dakota; the build fails if one disappears    |
-| Plymouth watermark + dracut rebuild     | dropped: Dakota has no dracut. The boot splash stays Bluefin's |
+| Plymouth watermark + dracut rebuild     | watermark appended to Dakota's initramfs as a cpio overlay (no dracut) |
 | `ujust install-system-flatpaks`         | `flatpak-preinstall`: automatic at boot                 |
 | Docker (from bluefin-dx)                | not in Dakota: Podman, Incus and libvirt only           |
 | Anaconda ISO                            | Dakota ISO + `bootc switch`                             |

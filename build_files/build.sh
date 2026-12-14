@@ -165,6 +165,24 @@ logo='/usr/share/pixmaps/ik-gdm-logo.png'
 EOF
 dconf update
 
+### Boot splash watermark
+# Dakota's splash is the bgrt theme, which draws the firmware logo plus
+# themes/spinner/watermark.png. The boot splash runs from the initramfs, so
+# append the overlay archive from fetch-apps.sh to it (no dracut needed); the
+# copy in /usr serves the shutdown and reboot splash. Dakota signs the kernel
+# and modules, not the initramfs, so Secure Boot is unaffected.
+grep -qx "Theme=bgrt" </usr/share/plymouth/plymouthd.defaults
+KVER=$(ls /usr/lib/modules)
+[ "$(wc -w <<<"$KVER")" -eq 1 ] || { echo "expected one kernel, found: ${KVER}" >&2; exit 1; }
+INITRD="/usr/lib/modules/${KVER}/initramfs.img"
+PLY_CPIO=/assets/meta/ik-plymouth.cpio
+install -m 0644 /ctx/logos/plymouth/watermark.png /usr/share/plymouth/themes/spinner/watermark.png
+# Each archive must start 4-byte aligned; zero padding between them is allowed.
+INITRD_SIZE=$(stat -c %s "$INITRD")
+head -c $(((512 - INITRD_SIZE % 512) % 512)) /dev/zero >>"$INITRD"
+cat "$PLY_CPIO" >>"$INITRD"
+cmp <(tail -c "$(stat -c %s "$PLY_CPIO")" "$INITRD") "$PLY_CPIO"
+
 ### Desktop backgrounds
 # Every image in /ctx/backgrounds goes to /usr/share/backgrounds/ik-os and is
 # registered with GNOME, so the set shows up in Settings -> Appearance. One is
