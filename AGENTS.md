@@ -38,8 +38,19 @@ stage, never in the image stage.
 bootc-image-builder doesn't work with Dakota: it runs `lsinitrd` inside the
 image, and Dakota ships no dracut tools. Disk images come from
 `build_files/install-to-disk.sh`, which runs `bootc install to-disk` the way
-Dakota does. There is no ISO target: install from the Bluefin Dakota ISO, then
-`bootc switch` (see README).
+Dakota does.
+
+The ISO is Dakota's live ISO, built in CI only by
+`.github/workflows/build-iso.yml` (manual dispatch). It checks out
+`projectbluefin/dakota` at `DAKOTA_REF` and runs its `scripts/pr_test.py`
+(`prepare`, `resolve`, `build-iso`), which builds the ISO from the published
+image by digest, boots it in QEMU and runs an install test. Dakota's scripts
+are internal, not a stable interface: when bumping `DAKOTA_REF`, pick a
+commit whose `daily-iso.yml` run succeeded (`gh run list -R
+projectbluefin/dakota --workflow daily-iso.yml`), so its BuildStream tools
+come from Dakota's public cache, and check that the `pr_test.py` arguments
+haven't changed. The boot partition must stay under 256 MiB, which bounds
+how much the boot-splash cpio may add to the initramfs.
 
 ## Coding Style
 

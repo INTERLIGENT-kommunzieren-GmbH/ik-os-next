@@ -1,0 +1,144 @@
+---
+name: Build live ISO
+
+# Builds Dakota's live ISO from the published image, so the machine installs
+# ik-os-next directly instead of Bluefin plus `bootc switch`. Dakota's own
+# tooling does the work (projectbluefin/dakota: docs/live-iso.md,
+# scripts/pr_test.py): it puts the image on the ISO by digest, checks the
+# ISO's metadata, boots it in QEMU and runs a full install test.
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload-to-s3:
+        description: "Upload to S3"
+        required: false
+        default: false
+        type: boolean
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/build-iso.yml'
+
+env:
+  IMAGE_NAME: ${{ github.event.repository.name }} # output of build.yml, keep in sync
+  IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
+  DEFAULT_TAG: "stable"
+  # Dakota's ISO tooling isn't a stable interface: pin a commit whose own
+  # daily ISO build succeeded, so BuildStream finds iso/tools.bst in
+  # Dakota's public artifact cache instead of building it from source.
+  DAKOTA_REF: 6bd98d0354f0b4860d8bb7d49257ba98e6c3b272 # testing, 2026-12-16
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build live ISO
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Prepare environment
+        run: |
+          {
+            echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}"
+            echo "IMAGE_NAME=${IMAGE_NAME,,}"
+            echo "ISO_NAME=${IMAGE_NAME,,}-${DEFAULT_TAG}-x86_64.iso"
+          } >> "${GITHUB_ENV}"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout Dakota ISO tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: projectbluefin/dakota
+          ref: ${{ env.DAKOTA_REF }}
+          path: dakota
+          persist-credentials: false
+
+      - name: Setup runner
+        uses: projectbluefin/actions/bootc-build/setup-runner@10e1521c9e3d686a6ca828aba4651b1918f6e645 # v1
+        with:
+          storage-backend: btrfs
+          update-podman: true
+          native-overlay: true
+          install-tools: '["just", "cosign"]'
+
+      # Installs skopeo, QEMU and OVMF, opens /dev/kvm and logs in to GHCR.
+      - name: Prepare the runner
+        env:
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 dakota/scripts/pr_test.py prepare
+
+      - name: Resolve and verify image digest
+        id: image
+        run: |
+          python3 dakota/scripts/pr_test.py resolve --image "${IMAGE_REGISTRY}/${IMAGE_NAME}" --tag "${DEFAULT_TAG}"
+          DIGEST=$(grep '^digest=' "${GITHUB_OUTPUT}" | tail -1 | cut -d= -f2)
+          # build.yml signs with cosign 2's format (.sig tag).
+          cosign verify --key cosign.pub --new-bundle-format=false \
+            "${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}" > /dev/null
+
+      # The installed system records this digest and follows :stable.
+      - name: Build, boot and install-test the live ISO
+        id: build
+        env:
+          BST_FLAGS: --no-interactive
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: >-
+          python3 dakota/scripts/pr_test.py build-iso
+          --image "${IMAGE_REGISTRY}/${IMAGE_NAME}" --tag "${DEFAULT_TAG}" --digest "${DIGEST}"
+          --name "${ISO_NAME}"
+          --logs "${RUNNER_TEMP}/iso-logs" --out "${RUNNER_TEMP}/iso"
+
+      - name: Checksum
+        id: checksum
+        run: |
+          cd "${RUNNER_TEMP}/iso"
+          sha256sum "${ISO_NAME}" > "${ISO_NAME}-CHECKSUM"
+          ls -l
+          echo "output-directory=${RUNNER_TEMP}/iso" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload boot logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.IMAGE_NAME }}-iso-logs
+          path: ${{ runner.temp }}/iso-logs/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload ISO and checksum to job artifacts
+        if: inputs.upload-to-s3 != true && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.IMAGE_NAME }}-iso
+          path: ${{ steps.checksum.outputs.output-directory }}
+          if-no-files-found: error
+          retention-days: 0
+          compression-level: 0
+          overwrite: true
+
+      - name: Upload to S3
+        if: inputs.upload-to-s3 == true && github.event_name != 'pull_request'
+        shell: bash
+        env:
+          RCLONE_CONFIG_S3_TYPE: s3
+          RCLONE_CONFIG_S3_PROVIDER: ${{ secrets.S3_PROVIDER }}
+          RCLONE_CONFIG_S3_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_S3_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_S3_REGION: ${{ secrets.S3_REGION }}
+          RCLONE_CONFIG_S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
+          S3_BUCKET_NAME: ${{ secrets.S3_BUCKET_NAME }}
+          SOURCE_DIR: ${{ steps.checksum.outputs.output-directory }}
+        run: |
+          # pr_test.py prepare already installed rclone.
+          rclone copy "${SOURCE_DIR}" "S3:${S3_BUCKET_NAME}"

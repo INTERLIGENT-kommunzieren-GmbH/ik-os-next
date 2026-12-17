@@ -21,7 +21,19 @@ weekly and on every push to `main`, and signed with cosign.
 
 ## Install
 
-Dakota is not RPM-based, so there is no Anaconda ISO for this image.
+Dakota is not RPM-based, so there is no Anaconda ISO. The **Build live ISO**
+workflow (`.github/workflows/build-iso.yml`, run it from the Actions tab)
+builds Dakota's live ISO from the published `:stable` image instead. Download
+`ik-os-next-stable-x86_64.iso` from the run's artifacts, write it to a USB
+stick, boot it and choose "Install Bluefin". The live session and installer
+carry Bluefin's branding, but the system they install is ik-os-next and
+updates from `ghcr.io/interligent-kommunzieren-gmbh/ik-os-next:stable`.
+
+The installer erases the whole disk (one ESP and one btrfs root, encrypted
+and unlocked by the TPM by default). There is no partition editor and no
+dual boot.
+
+Without the ISO:
 
 1. Install Bluefin from the Dakota ISO (`bluefin-stable-x86_64.iso` from
    projectbluefin.io).
@@ -43,9 +55,14 @@ fresh install is the supported path.
 | Plymouth watermark + dracut rebuild     | watermark appended to Dakota's initramfs as a cpio overlay (no dracut) |
 | `ujust install-system-flatpaks`         | `flatpak-preinstall`: automatic at boot                 |
 | Docker (from bluefin-dx)                | not in Dakota: Podman, Incus and libvirt only           |
-| Anaconda ISO                            | Dakota ISO + `bootc switch`                             |
+| Anaconda ISO                            | Dakota live ISO built from this image (`build-iso.yml`) |
 
 ## Build
 
     just build          # localhost/ik-os-next:stable
     just build-qcow2    # VM disk image (sudo)
+
+The live ISO is built in CI only (`build-iso.yml`). Locally, the same build
+is `just iso docker://<image> <origin>` in a checkout of
+[projectbluefin/dakota](https://github.com/projectbluefin/dakota)
+(`docs/live-iso.md`).

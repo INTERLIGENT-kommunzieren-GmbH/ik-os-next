@@ -32,8 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # No ISO: install from the Bluefin Dakota ISO and `bootc switch` instead
-        # (see README).
+        # The ISO is Dakota's live ISO, built by build-iso.yml.
         disk-type: ["qcow2"]
     permissions:
       contents: read
