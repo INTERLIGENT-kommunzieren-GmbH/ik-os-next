@@ -83,6 +83,12 @@ ln -sf ../update-user-desktop-database.service \
 install -D -m 0644 /ctx/CA-IK.crt /etc/pki/ca-trust/source/anchors/CA-IK.crt
 update-ca-trust
 grep -qF "$(sed -n 2p /ctx/CA-IK.crt)" /etc/pki/tls/certs/ca-bundle.crt
+# update-ca-trust leaves pem/directory-hash at 0555; Dakota ships it 0755.
+# The live ISO build (build-iso.yml) copies /etc unprivileged and can't
+# delete its copy of a directory it can't write, so no directory in /etc or
+# /var may lack the owner's write bit.
+chmod 0755 /etc/pki/ca-trust/extracted/pem/directory-hash
+[ -z "$(find /etc /var -xdev -type d ! -perm -u+w)" ]
 
 ### Office VPN (OpenVPN through NetworkManager)
 install -d -m 0755 /etc/openvpn/certs
