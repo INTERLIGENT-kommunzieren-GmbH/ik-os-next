@@ -302,6 +302,9 @@ for tool in flatpak flatpak-builder git curl flock; do
 done
 install -D -m 0644 /ctx/system_files/usr/share/ik-os/horizon/com.omnissa.HorizonClient.yml \
     /usr/share/ik-os/horizon/com.omnissa.HorizonClient.yml
+# Desktops ignore an icon in a size directory the hicolor theme doesn't list.
+horizon_icon_dir=$(grep -oE 'hicolor/[^/]+/apps' /usr/share/ik-os/horizon/com.omnissa.HorizonClient.yml)
+grep -qE "[=,]${horizon_icon_dir#hicolor/}(,|\$)" /usr/share/icons/hicolor/index.theme
 install -D -m 0755 /ctx/system_files/usr/libexec/ik-os/install-horizon \
     /usr/libexec/ik-os/install-horizon
 # The app has no remote to update from; this rebuilds it at login when the image

@@ -82,6 +82,8 @@ modules:
       - ln -sf /usr/lib/x86_64-linux-gnu/libsecret-1.so.0 ${FLATPAK_DEST}/lib/omnissa/libsecret.so
 
       # Desktop entry and icon under the app ID.
-      - install -Dm644 rpmroot/usr/share/icons/horizon-client.png ${FLATPAK_DEST}/share/icons/hicolor/82x82/apps/${FLATPAK_ID}.png
+      # The icon is 82x82 px, a size hicolor doesn't list: desktops would ignore
+      # it in 82x82/, so it goes into the next listed size up.
+      - install -Dm644 rpmroot/usr/share/icons/horizon-client.png ${FLATPAK_DEST}/share/icons/hicolor/96x96/apps/${FLATPAK_ID}.png
       - install -Dm644 rpmroot/usr/share/applications/horizon.client.desktop ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop
       - desktop-file-edit --set-icon=${FLATPAK_ID} --remove-key=Encoding ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop
