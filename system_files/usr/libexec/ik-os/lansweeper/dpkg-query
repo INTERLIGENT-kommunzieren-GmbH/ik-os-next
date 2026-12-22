@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Software list for Lansweeper's LsAgent. NOT the real dpkg-query.
+#
+# LsAgent asks dpkg or rpm what is installed, and Dakota has neither. This
+# answers the one query it makes, with what this machine really has: the image,
+# the apps built into it, Flatpaks and Homebrew packages. Only the agent sees it,
+# through PATH in ls-agent.service.d/ik-software.conf.
+#
+# The agent runs:
+#   dpkg-query -W -f='${Package}|${Version}|${Architecture}|${binary:Summary}|${Installed-Size}\n'
+set -uo pipefail
+shopt -s nullglob
+
+[[ "${1:-}" == -W ]] || { echo "dpkg-query: only LsAgent's -W query is supported" >&2; exit 2; }
+
+ARCH=$(uname -m)
+row() { # name version summary
+    local name="${1//|/ }" version="${2//|/ }" summary="${3//|/ }"
+    [[ -n "$name" ]] || return 0
+    printf '%s|%s|%s|%s|\n' "$name" "${version:-unknown}" "$ARCH" "$summary"
+}
+flatpak_rows() {
+    local name version id
+    while IFS=$'\t' read -r name version id; do
+        # An app without a version leaves the ID in the second field.
+        if [[ -z "$id" ]]; then id="$version"; version=""; fi
+        row "$name" "$version" "Flatpak $id"
+    done
+}
+
+{
+    # shellcheck source=/dev/null
+    (. /etc/os-release && row "${IMAGE_ID:-$ID} image" "${IMAGE_VERSION:-}" "Bluefin Dakota base image")
+    while read -r name version; do
+        row "$name" "$version" "Built into the ik-os-next image"
+    done </usr/share/ik-os/versions
+
+    flatpak list --system --app --columns=name,version,application | flatpak_rows
+    # Per-user apps, such as Horizon. Read each user's list as that user.
+    while IFS=: read -r user _ uid _ _ home _; do
+        if ((uid >= 1000 && uid < 60000)) && [[ -d "$home/.local/share/flatpak/app" ]]; then
+            sudo -n -H -u "$user" flatpak list --user --app \
+                --columns=name,version,application </dev/null | flatpak_rows
+        fi
+    done < <(getent passwd)
+
+    for dir in /home/linuxbrew/.linuxbrew/{Cellar,Caskroom}/*/[!.]*/; do
+        dir="${dir%/}"
+        version="${dir##*/}"
+        name="${dir%/*}"
+        row "${name##*/}" "$version" "Homebrew"
+    done
+} | sort -u

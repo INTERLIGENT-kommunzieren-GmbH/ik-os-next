@@ -341,5 +341,17 @@ ln -sf ../ik-lansweeper-update.timer \
     /usr/lib/systemd/system/timers.target.wants/ik-lansweeper-update.timer
 systemd-analyze verify /usr/lib/systemd/system/ik-lansweeper-update.{service,timer}
 grep -q "libexec/ik-os/install-lansweeper" <<<"$(ujust --show install-lansweeper)"
+# LsAgent gets its software list from dpkg or rpm, which Dakota lacks. Give it,
+# through its own PATH only, a dpkg-query that lists what is really installed.
+install -D -m 0644 /assets/meta/versions /usr/share/ik-os/versions
+install -D -m 0755 /ctx/system_files/usr/libexec/ik-os/lansweeper/dpkg-query \
+    /usr/libexec/ik-os/lansweeper/dpkg-query
+install -D -m 0644 /ctx/system_files/usr/lib/systemd/system/ls-agent.service.d/ik-software.conf \
+    /usr/lib/systemd/system/ls-agent.service.d/ik-software.conf
+software="$(/usr/libexec/ik-os/lansweeper/dpkg-query -W)"
+for app in "dakota image" claude-desktop sidra teams-for-linux; do
+    grep -qE "^${app}\|[^|]*[0-9][^|]*\|" <<<"$software" ||
+        { echo "${app} is missing from the Lansweeper software list" >&2; exit 1; }
+done
 
 cat /assets/meta/versions

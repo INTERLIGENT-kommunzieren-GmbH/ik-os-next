@@ -17,8 +17,9 @@ weekly and on every push to `main`, and signed with cosign.
   Flatpak on the machine (no USB, scanner or serial redirection). Once
   installed, it is rebuilt at login when an image update brings a new version.
   Lansweeper's LsAgent is opt-in too: `ujust install-lansweeper` installs it and
-  points it at the company's Lansweeper server. Image updates bring new versions,
-  and `ujust remove-lansweeper` removes it.
+  points it at the company's Lansweeper server. It reports the image version,
+  built-in apps, Flatpaks and Homebrew packages. Image updates bring new
+  versions, and `ujust remove-lansweeper` removes it.
 - **Network:** the Interligent CA in the system trust store, and the
   `ik-office` OpenVPN connection (it prompts for credentials and stores none).
 - **Branding:** the company boot-splash watermark, login-screen logo and desktop backgrounds, with

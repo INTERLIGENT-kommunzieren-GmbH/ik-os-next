@@ -38,6 +38,10 @@ stage, never in the image stage.
   Not the newer IT Agent: that one needs a Lansweeper cloud site. A version bump
   changes the version and SHA-256 together (steps in the script);
   `ik-lansweeper-update.timer` then updates machines that have it installed.
+  LsAgent reads software from `dpkg` or `rpm`, which Dakota lacks, so
+  `libexec/ik-os/lansweeper/dpkg-query` answers its query with the image, the
+  built-in apps, Flatpaks and Homebrew. Only `ls-agent.service` has it in PATH;
+  never put it where other programs can find it.
 - `backgrounds/`, `teams-backgrounds/`, `logos/`: company branding.
 
 ## Commands
