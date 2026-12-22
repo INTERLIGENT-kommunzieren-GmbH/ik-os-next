@@ -53,5 +53,13 @@ cd "$WORK"
 flatpak-builder --user --install --force-clean --install-deps-from=flathub \
     --state-dir="$WORK/.flatpak-builder" "$WORK/build-dir" "$WORK/$APP_ID.yml"
 
+# flatpak-builder registers its cache in $WORK as the app's remote. That is
+# deleted on exit, so `flatpak update` would warn about it on every run.
+flatpak remotes --user --columns=name,url |
+    awk '$2 ~ "^file:.*/ik-os/horizon/" {print $1}' |
+    while read -r remote; do
+        flatpak remote-modify --user --disable "$remote"
+    done
+
 echo "$WANTED" >"$STAMP"
 echo "Omnissa Horizon Client installed: flatpak run $APP_ID"
