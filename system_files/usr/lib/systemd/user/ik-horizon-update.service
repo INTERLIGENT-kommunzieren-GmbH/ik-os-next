@@ -1,0 +1,20 @@
+[Unit]
+Description=Rebuild the Omnissa Horizon Client Flatpak after an image update
+# Opt-in: only for users who ran `ujust install-horizon`.
+ConditionPathExists=%h/.local/share/flatpak/app/com.omnissa.HorizonClient
+# Each attempt downloads the RPM again, so give up after 5 until the next login.
+StartLimitIntervalSec=1d
+StartLimitBurst=5
+
+[Service]
+# Not oneshot: the build takes minutes and must not hold up default.target.
+Type=exec
+ExecStart=/usr/libexec/ik-os/install-horizon --if-outdated
+# The network may not be up yet at login.
+Restart=on-failure
+RestartSec=2min
+Nice=19
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=default.target

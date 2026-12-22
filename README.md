@@ -13,6 +13,9 @@ weekly and on every push to `main`, and signed with cosign.
 
 - **Apps:** Claude Desktop (official .deb, signature-checked), teams-for-linux
   with company video backgrounds, Sidra. draw.io is installed as a Flatpak.
+  Omnissa Horizon Client is opt-in: `ujust install-horizon` builds it as a
+  Flatpak on the machine (no USB, scanner or serial redirection). Once
+  installed, it is rebuilt at login when an image update brings a new version.
 - **Network:** the Interligent CA in the system trust store, and the
   `ik-office` OpenVPN connection (it prompts for credentials and stores none).
 - **Branding:** the company boot-splash watermark, login-screen logo and desktop backgrounds, with

@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Build and install Omnissa Horizon Client as a user Flatpak (ujust install-horizon).
+#
+# The client is proprietary and we have no right to redistribute it, so the
+# image ships only the manifest; each machine downloads the RPM straight from
+# Omnissa, checks it against the checksum below and builds the Flatpak itself.
+#
+# Omnissa publishes no "latest" link and its download portal refuses automated
+# access, so the version is pinned here. Dakota has no rpm to check signatures
+# with, so whoever bumps the version does that once, on a Fedora machine:
+#   rpmkeys --import OMNISSA-PACKAGING-GPG-RSA-KEY.pub   (kept in ik-os)
+#   rpmkeys -Kv <rpm>   must report "OK" for the key fingerprint
+#   47d9654fbad26ec7d68f183bf5a998023cf8e11a
+# and then updates the URL and the checksum together.
+#
+# Updates: the locally built app has no remote, so `flatpak update` never sees a
+# new version. ik-horizon-update.service runs this script with --if-outdated at
+# login instead. That rebuilds only an app that is already installed, and only
+# if the RPM or the manifest in the image changed since it was built.
+set -ouex pipefail
+
+HORIZON_URL="https://download3.omnissa.com/software/CART27FQ3_LIN64_RPMPKG_2609/Omnissa-Horizon-Client-2609-8.20.0-39006907675.x64.rpm"
+HORIZON_SHA256="62e13a508d332592146d0589e2824f26636e1c812511644e0ff7d6e8699f2fbb"
+SRC="/usr/share/ik-os/horizon"
+APP_ID="com.omnissa.HorizonClient"
+
+# What this image would build, and what this user last built.
+WANTED="${HORIZON_SHA256} $(sha256sum <"$SRC/$APP_ID.yml")"
+STAMP="${XDG_DATA_HOME:-$HOME/.local/share}/ik-os/horizon.built"
+if [[ "${1:-}" == --if-outdated ]]; then
+    flatpak info --user "$APP_ID" >/dev/null 2>&1 || exit 0
+    [[ "$(cat "$STAMP" 2>/dev/null)" != "$WANTED" ]] || exit 0
+fi
+
+# The login service and a manual run must not share the work directory.
+mkdir -p "$(dirname "$STAMP")"
+exec 9>"$STAMP.lock"
+flock -n 9 || { echo "Horizon Client is already being installed" >&2; exit 1; }
+
+WORK="${XDG_CACHE_HOME:-$HOME/.cache}/ik-os/horizon"
+rm -rf "$WORK"
+mkdir -p "$WORK"
+trap 'rm -rf "$WORK"' EXIT
+cp "$SRC/$APP_ID.yml" "$WORK/"
+
+# 1. Download the RPM and require the pinned checksum.
+curl -fL --progress-bar -o "$WORK/horizon.rpm" "$HORIZON_URL"
+echo "${HORIZON_SHA256}  ${WORK}/horizon.rpm" | sha256sum -c -
+
+# 2. Build and install for this user; the GNOME SDK comes from Flathub if missing.
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+cd "$WORK"
+flatpak-builder --user --install --force-clean --install-deps-from=flathub \
+    --state-dir="$WORK/.flatpak-builder" "$WORK/build-dir" "$WORK/$APP_ID.yml"
+
+echo "$WANTED" >"$STAMP"
+echo "Omnissa Horizon Client installed: flatpak run $APP_ID"

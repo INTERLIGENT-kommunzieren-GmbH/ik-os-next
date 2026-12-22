@@ -1,0 +1,87 @@
+# Omnissa Horizon Client, repackaged from the vendor's signed RPM on each
+# machine. Not an official Omnissa Flatpak, and no Omnissa files ship in the
+# image. Built by `ujust install-horizon` (/usr/libexec/ik-os/install-horizon),
+# which verifies the RPM checksum and places it next to this file as horizon.rpm.
+#
+# Not available in the sandbox: USB, scanner and serial-port redirection
+# (they need root daemons on the host).
+id: com.omnissa.HorizonClient
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+command: horizon-client
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  # The launcher forces GDK_BACKEND=x11.
+  - --socket=x11
+  - --socket=pulseaudio
+  # Smart-card redirection talks to the host's pcscd.
+  - --socket=pcsc
+  # Webcam for real-time audio/video, GPU for decoding.
+  - --device=all
+  # Client drive redirection.
+  - --filesystem=xdg-download
+  - --filesystem=xdg-documents
+  # Saved credentials (Secret Service) and notifications.
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.Notifications
+  # Settings live in ~/.omnissa; keep them inside the sandbox's data dir.
+  - --persist=.omnissa
+  # Horizon's dialogs draw blank (white on white) under adw-gtk3.
+  - --env=GTK_THEME=Adwaita
+
+modules:
+  # Client library only; the daemon (pcscd) runs on the host.
+  - name: pcsc-lite
+    buildsystem: meson
+    config-opts:
+      - -Dlibsystemd=false
+      - -Dlibudev=false
+      - -Dpolkit=false
+      - -Dusb=false
+      - -Dserial=false
+      - -Dlibusb=false
+    cleanup:
+      - /bin
+      - /sbin
+      - /include
+      - /lib/pkgconfig
+      - /share
+    sources:
+      - type: git
+        url: https://salsa.debian.org/rousseau/PCSC.git
+        tag: 2.5.5
+
+  - name: horizon-client
+    buildsystem: simple
+    sources:
+      - type: file
+        path: horizon.rpm
+    build-commands:
+      - mkdir rpmroot && bsdtar -xf horizon.rpm -C rpmroot
+      - chmod -R u+w rpmroot
+
+      # Payload: /usr/lib/{omnissa,pcoip}, the SDK shim lib, launchers, translations.
+      - cp -a rpmroot/usr/lib/omnissa rpmroot/usr/lib/pcoip ${FLATPAK_DEST}/lib/
+      - cp -a rpmroot/usr/lib/*.so* ${FLATPAK_DEST}/lib/
+      - install -Dm755 -t ${FLATPAK_DEST}/bin rpmroot/usr/bin/*
+      - cp -a rpmroot/usr/share/locale ${FLATPAK_DEST}/share/
+
+      # USB redirection needs the host-side arbitrator daemon; drop it.
+      - rm -rf ${FLATPAK_DEST}/lib/omnissa/horizon/usb
+
+      # Binaries and scripts hardcode /usr/lib/...; /app/lib/... has the same
+      # length, so rewrite the paths in place without shifting any offsets.
+      - >-
+        grep -rlZaE '/usr/lib/(omnissa|pcoip|libclientSdkCPrimitive)' ${FLATPAK_DEST}/bin ${FLATPAK_DEST}/lib |
+        xargs -0 perl -0777 -pi -e 's{/usr/lib/(omnissa|pcoip|libclientSdkCPrimitive)}{/app/lib/$1}g'
+
+      # The RPM postinstall links the system libsecret here.
+      - ln -sf /usr/lib/x86_64-linux-gnu/libsecret-1.so.0 ${FLATPAK_DEST}/lib/omnissa/libsecret.so
+
+      # Desktop entry and icon under the app ID.
+      - install -Dm644 rpmroot/usr/share/icons/horizon-client.png ${FLATPAK_DEST}/share/icons/hicolor/82x82/apps/${FLATPAK_ID}.png
+      - install -Dm644 rpmroot/usr/share/applications/horizon.client.desktop ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop
+      - desktop-file-edit --set-icon=${FLATPAK_ID} --remove-key=Encoding ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop

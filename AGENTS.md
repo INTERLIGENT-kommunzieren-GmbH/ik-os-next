@@ -26,6 +26,12 @@ stage, never in the image stage.
 - `flatpaks/additional-flatpaks.list`: becomes
   `/usr/share/flatpak/preinstall.d/ik-*.preinstall`. Dakota installs these
   automatically, so there is no `ujust` step.
+- `system_files/usr/libexec/ik-os/install-horizon`: `ujust install-horizon`
+  builds the Omnissa Horizon Client Flatpak on each machine, because we may not
+  redistribute it. Never bake the RPM or the built Flatpak into the image. A
+  version bump changes the URL and SHA-256 together, after checking the RPM's
+  signature on Fedora (steps in the script). `ik-horizon-update.service`
+  rebuilds it at login for users who have it installed.
 - `backgrounds/`, `teams-backgrounds/`, `logos/`: company branding.
 
 ## Commands

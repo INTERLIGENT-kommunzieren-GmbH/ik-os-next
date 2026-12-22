@@ -292,4 +292,30 @@ EOF
 chmod 644 /etc/teams-for-linux/config.json
 python3 -c "import json;json.load(open('/etc/teams-for-linux/config.json'))"
 
+### Omnissa Horizon Client (ujust install-horizon)
+# The client is proprietary and we have no right to redistribute it, so the
+# image only ships the Flatpak manifest and an installer. Each machine downloads
+# the RPM from Omnissa and builds the Flatpak itself. Dakota's ujust imports
+# 60-custom.just when it exists.
+for tool in flatpak flatpak-builder git curl flock; do
+    command -v "$tool" >/dev/null || { echo "install-horizon needs ${tool}" >&2; exit 1; }
+done
+install -D -m 0644 /ctx/system_files/usr/share/ik-os/horizon/com.omnissa.HorizonClient.yml \
+    /usr/share/ik-os/horizon/com.omnissa.HorizonClient.yml
+install -D -m 0755 /ctx/system_files/usr/libexec/ik-os/install-horizon \
+    /usr/libexec/ik-os/install-horizon
+# The app has no remote to update from; this rebuilds it at login when the image
+# brings a new version. It does nothing for users who never installed it.
+install -D -m 0644 /ctx/system_files/usr/lib/systemd/user/ik-horizon-update.service \
+    /usr/lib/systemd/user/ik-horizon-update.service
+ln -sf ../ik-horizon-update.service \
+    /usr/lib/systemd/user/default.target.wants/ik-horizon-update.service
+XDG_RUNTIME_DIR=/tmp systemd-analyze --user verify /usr/lib/systemd/user/ik-horizon-update.service
+# Ours replaces the whole file, so notice if Dakota starts shipping one.
+test ! -e /usr/share/ublue-os/just/60-custom.just
+install -D -m 0644 /ctx/system_files/usr/share/ublue-os/just/60-custom.just \
+    /usr/share/ublue-os/just/60-custom.just
+# The import is optional ("import?"), so a missing one would go unnoticed.
+grep -q "libexec/ik-os/install-horizon" <<<"$(ujust --show install-horizon)"
+
 cat /assets/meta/versions
