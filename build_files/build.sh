@@ -32,12 +32,14 @@ install -D -m 0644 "$CLAUDE_SP/com.anthropic.Claude.search-provider.ini" \
 install -D -m 0644 "$CLAUDE_SP/com.anthropic.Claude.SearchProvider.service" \
     /usr/share/dbus-1/services/com.anthropic.Claude.SearchProvider.service
 
-# Dakota runs AppArmor and ships unconfined "userns" profiles for Chromium-based
-# apps (chrome, code, element-desktop, ...). Do the same for the two Electron
-# apps that rely on the userns sandbox, so they keep working if the kernel ever
-# turns on apparmor_restrict_unprivileged_userns.
-for app in sidra teams-for-linux; do
-    cat >"/etc/apparmor.d/${app}" <<EOF
+# Electron apps need an unconfined "userns" AppArmor profile if the kernel ever
+# turns on apparmor_restrict_unprivileged_userns. Dakota doesn't enable AppArmor
+# at boot yet (projectbluefin/dakota#2142), and since 20261222 it no longer ships
+# the abi and tunables files every profile includes. Without those a profile
+# can't load, so add ours only when they are there.
+if [[ -e /etc/apparmor.d/abi/4.0 && -e /etc/apparmor.d/tunables/global ]]; then
+    for app in sidra teams-for-linux; do
+        cat >"/etc/apparmor.d/${app}" <<EOF
 abi <abi/4.0>,
 include <tunables/global>
 
@@ -47,9 +49,12 @@ profile ${app} /usr/lib/${app}/${app} flags=(unconfined) {
   include if exists <local/${app}>
 }
 EOF
-    chmod 644 "/etc/apparmor.d/${app}"
-    apparmor_parser --skip-kernel-load --skip-cache "/etc/apparmor.d/${app}"
-done
+        chmod 644 "/etc/apparmor.d/${app}"
+        apparmor_parser --skip-kernel-load --skip-cache "/etc/apparmor.d/${app}"
+    done
+else
+    echo "Dakota ships no AppArmor base files; skipping the Sidra and Teams profiles"
+fi
 
 # Unpacking skips dependency solving. Assert the sandbox helpers are as
 # intended and every shared library resolves against Dakota.
