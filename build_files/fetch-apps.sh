@@ -32,12 +32,12 @@ gpg --show-keys --with-colons --fingerprint /ctx/certs/claude-desktop-archive-ke
 grep -q "^fpr:::::::::${CLAUDE_KEY_FPR}:" "$CLAUDE_WORK/key.colons"
 gpg --dearmor -o "$CLAUDE_WORK/key.gpg" /ctx/certs/claude-desktop-archive-keyring.asc
 
-# 2. Signed repository index. Like apt: prefer the inline-signed InRelease and
-#    fall back to Release + detached Release.gpg. Either way
+# 2. Signed repository index. Prefer the inline-signed InRelease and fall back to
+#    Release + detached Release.gpg when it is missing or its signature is bad
+#    (Anthropic has published such an InRelease). Either way
 #    $CLAUDE_WORK/InRelease ends up holding only verified content.
-if curl -fsSL -o "$CLAUDE_WORK/InRelease" "$CLAUDE_REPO/dists/stable/InRelease"; then
-    gpgv --keyring "$CLAUDE_WORK/key.gpg" "$CLAUDE_WORK/InRelease"
-else
+if ! { curl -fsSL -o "$CLAUDE_WORK/InRelease" "$CLAUDE_REPO/dists/stable/InRelease" &&
+    gpgv --keyring "$CLAUDE_WORK/key.gpg" "$CLAUDE_WORK/InRelease"; }; then
     curl -fsSL -o "$CLAUDE_WORK/Release" "$CLAUDE_REPO/dists/stable/Release"
     curl -fsSL -o "$CLAUDE_WORK/Release.gpg" "$CLAUDE_REPO/dists/stable/Release.gpg"
     gpgv --keyring "$CLAUDE_WORK/key.gpg" "$CLAUDE_WORK/Release.gpg" "$CLAUDE_WORK/Release"
