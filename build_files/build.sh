@@ -321,4 +321,25 @@ install -D -m 0644 /ctx/system_files/usr/share/ublue-os/just/60-custom.just \
 # The import is optional ("import?"), so a missing one would go unnoticed.
 grep -q "libexec/ik-os/install-horizon" <<<"$(ujust --show install-horizon)"
 
+### Lansweeper LsAgent (ujust install-lansweeper)
+# Proprietary like Horizon, and it writes next to its own binaries, so each
+# machine downloads it into /opt. The image ships the installer and a timer that
+# updates an installed agent when the image brings a new version.
+for tool in curl flock ip; do
+    command -v "$tool" >/dev/null || { echo "LsAgent needs ${tool}" >&2; exit 1; }
+done
+# The agent is a self-contained .NET build; it loads these at run time.
+for lib in libssl libgssapi_krb5 libstdc++; do
+    grep -qF "${lib}.so" <<<"$(ldconfig -p)" || { echo "LsAgent needs ${lib}" >&2; exit 1; }
+done
+install -D -m 0755 /ctx/system_files/usr/libexec/ik-os/install-lansweeper \
+    /usr/libexec/ik-os/install-lansweeper
+install -m 0644 /ctx/system_files/usr/lib/systemd/system/ik-lansweeper-update.{service,timer} \
+    /usr/lib/systemd/system/
+mkdir -p /usr/lib/systemd/system/timers.target.wants
+ln -sf ../ik-lansweeper-update.timer \
+    /usr/lib/systemd/system/timers.target.wants/ik-lansweeper-update.timer
+systemd-analyze verify /usr/lib/systemd/system/ik-lansweeper-update.{service,timer}
+grep -q "libexec/ik-os/install-lansweeper" <<<"$(ujust --show install-lansweeper)"
+
 cat /assets/meta/versions

@@ -32,6 +32,12 @@ stage, never in the image stage.
   version bump changes the URL and SHA-256 together, after checking the RPM's
   signature on Fedora (steps in the script). `ik-horizon-update.service`
   rebuilds it at login for users who have it installed.
+- `system_files/usr/libexec/ik-os/install-lansweeper`: `ujust
+  install-lansweeper` downloads Lansweeper's LsAgent into `/opt` and points it
+  at our own Lansweeper server. Never bake it into the image, which is public.
+  Not the newer IT Agent: that one needs a Lansweeper cloud site. A version bump
+  changes the version and SHA-256 together (steps in the script);
+  `ik-lansweeper-update.timer` then updates machines that have it installed.
 - `backgrounds/`, `teams-backgrounds/`, `logos/`: company branding.
 
 ## Commands

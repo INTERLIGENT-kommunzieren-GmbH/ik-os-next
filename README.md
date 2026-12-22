@@ -16,6 +16,9 @@ weekly and on every push to `main`, and signed with cosign.
   Omnissa Horizon Client is opt-in: `ujust install-horizon` builds it as a
   Flatpak on the machine (no USB, scanner or serial redirection). Once
   installed, it is rebuilt at login when an image update brings a new version.
+  Lansweeper's LsAgent is opt-in too: `ujust install-lansweeper` installs it and
+  points it at the company's Lansweeper server. Image updates bring new versions,
+  and `ujust remove-lansweeper` removes it.
 - **Network:** the Interligent CA in the system trust store, and the
   `ik-office` OpenVPN connection (it prompts for credentials and stores none).
 - **Branding:** the company boot-splash watermark, login-screen logo and desktop backgrounds, with

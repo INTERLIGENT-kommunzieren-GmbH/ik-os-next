@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for a new LsAgent version in the image
+
+[Timer]
+# The version only changes with the image, so check after boot. The daily repeat
+# retries a failed download.
+OnBootSec=5min
+OnUnitInactiveSec=1d
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Install Lansweeper's LsAgent (ujust install-lansweeper). Needs root.
+#
+#   install-lansweeper                 install or update
+#   install-lansweeper --if-outdated   update an existing install (timer)
+#   install-lansweeper --remove        uninstall
+#
+# LsAgent reports to our own Lansweeper server. The newer "IT Agent" is not an
+# option: it only works with a Lansweeper cloud site.
+#
+# The agent is proprietary and this image is public, so the image ships only
+# this script and each machine downloads the agent from Lansweeper. It also
+# writes its settings and log next to its binaries, so it can't live in /usr.
+#
+# Lansweeper publishes neither a signature nor a checksum for it, so the version
+# is pinned here. To bump it, open https://content.lansweeper.com/lsagent-linux/
+# (it redirects to the newest version), then update the version and the checksum
+# together. ik-lansweeper-update.timer brings installed machines up to date.
+set -ouex pipefail
+
+VERSION="13.1.1.1"
+SHA256="cbcee30863c16b2274fee5210acff68a57e46c0ef63398b76e9bb28cc694ebdb"
+URL="https://cdn.lansweeper.com/build/lsagent/LsAgent-linux-x64_${VERSION}.run"
+SERVER="lansweeper-01.intern.interligent.com"
+PORT="9524"
+
+DIR="/opt/LansweeperAgent"
+INI="$DIR/LsAgent.ini"
+UNIT="ls-agent.service"
+HOLD="/run/systemd/system/${UNIT}.d/ik-hold.conf"
+STAMP="/var/lib/ik-os/lansweeper.installed"
+WANTED="$VERSION $SHA256 $SERVER:$PORT"
+
+MODE="${1:-install}"
+case "$MODE" in
+    install | --if-outdated | --remove) ;;
+    *) echo "usage: install-lansweeper [--if-outdated|--remove]" >&2; exit 2 ;;
+esac
+[[ "$EUID" -eq 0 ]] || { echo "install-lansweeper must run as root" >&2; exit 1; }
+
+mkdir -p "$(dirname "$STAMP")"
+exec 9>"${STAMP}.lock"
+flock -n 9 || { echo "LsAgent is already being installed" >&2; exit 1; }
+
+if [[ "$MODE" == --remove ]]; then
+    if [[ -x "$DIR/uninstall" ]]; then
+        "$DIR/uninstall" --mode unattended </dev/null
+    fi
+    rm -f "$STAMP"
+    echo "LsAgent removed"
+    exit 0
+fi
+if [[ "$MODE" == --if-outdated ]]; then
+    [[ -e "$STAMP" && "$(cat "$STAMP")" != "$WANTED" ]] || exit 0
+fi
+
+WORK=$(mktemp -d -p /var/tmp ik-lansweeper.XXXXXX)
+trap 'rm -rf "$WORK"' EXIT
+curl -fL --retry 3 --no-progress-meter -o "$WORK/lsagent.run" "$URL"
+echo "${SHA256}  ${WORK}/lsagent.run" | sha256sum -c -
+chmod 0700 "$WORK/lsagent.run"
+
+# The installer gives the agent a new asset ID every time and starts it at once,
+# so an update would show up in Lansweeper as another computer. Keep the service
+# from starting until the old ID is back.
+asset_id=""
+if [[ -f "$INI" ]]; then
+    asset_id=$(sed -n 's/^AssetId=\([0-9A-Fa-f-]*\).*/\1/p' "$INI")
+fi
+# An update must not switch on an agent that someone switched off.
+start=yes
+if [[ "$MODE" == --if-outdated ]] && ! systemctl is-enabled --quiet "$UNIT"; then
+    start=no
+fi
+
+trap 'rm -rf "$WORK"; rm -f "$HOLD"; systemctl daemon-reload' EXIT
+mkdir -p "$(dirname "$HOLD")"
+printf '[Unit]\nConditionPathExists=!%s\n' "$HOLD" >"$HOLD"
+systemctl daemon-reload
+systemctl stop "$UNIT" 2>/dev/null || true
+"$WORK/lsagent.run" --server "$SERVER" --port "$PORT" --mode unattended </dev/null
+grep -qx "Server=${SERVER}" <<<"$(tr -d '\r' <"$INI")"
+if systemctl is-active --quiet "$UNIT"; then
+    echo "LsAgent started before its asset ID was restored" >&2
+    exit 1
+fi
+if [[ -n "$asset_id" ]]; then
+    sed -i "s/^AssetId=[0-9A-Fa-f-]*/AssetId=${asset_id}/" "$INI"
+    grep -q "^AssetId=${asset_id}" "$INI"
+    # The agent falls back to this copy of its settings.
+    rm -f "$INI.bak"
+fi
+rm -f "$HOLD"
+systemctl daemon-reload
+
+if [[ "$start" == yes ]]; then
+    systemctl enable "$UNIT"
+    systemctl restart "$UNIT"
+else
+    systemctl disable "$UNIT"
+fi
+echo "$WANTED" >"$STAMP"
+echo "LsAgent ${VERSION} is installed and reports to ${SERVER}:${PORT}"

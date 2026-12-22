@@ -1,0 +1,12 @@
+[Unit]
+Description=Update Lansweeper LsAgent after an image update
+# Opt-in: only for machines where `ujust install-lansweeper` was run.
+ConditionPathExists=/var/lib/ik-os/lansweeper.installed
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/ik-os/install-lansweeper --if-outdated
+Nice=19
+IOSchedulingClass=idle
